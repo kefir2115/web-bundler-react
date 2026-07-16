@@ -1,0 +1,108 @@
+import { describe, test, expect, spyOn, afterEach } from "bun:test";
+import fs from "fs";
+import path from "path";
+import { routeToFile, minifyHtml, modifierHtml, build } from "@build";
+import { buildPath } from "@constants/values";
+
+describe("routeToFile", () => {
+  test("root path maps to index.html", () => {
+    expect(routeToFile("/")).toBe("index.html");
+  });
+
+  test("a single-segment path maps to <segment>.html", () => {
+    expect(routeToFile("/about")).toBe("about.html");
+  });
+
+  test("strips only the leading slash, not internal ones", () => {
+    expect(routeToFile("/blog/post")).toBe("blog/post.html");
+  });
+});
+
+describe("minifyHtml", () => {
+  test("strips HTML comments", () => {
+    expect(minifyHtml("<div><!-- a comment --></div>")).toBe("<div></div>");
+  });
+
+  test("collapses whitespace between tags", () => {
+    expect(minifyHtml("<div>\n  <span>x</span>\n</div>")).toBe("<div><span>x</span></div>");
+  });
+
+  test("trims leading/trailing whitespace", () => {
+    expect(minifyHtml("  <div>x</div>  \n")).toBe("<div>x</div>");
+  });
+
+  test("does not collapse whitespace inside text content between words", () => {
+    expect(minifyHtml("<p>hello world</p>")).toBe("<p>hello world</p>");
+  });
+
+  test("multi-line comments are fully removed", () => {
+    expect(minifyHtml("<div><!--\n  multi\n  line\n--></div>")).toBe("<div></div>");
+  });
+});
+
+describe("modifierHtml", () => {
+  const html = '<html><head><link href="/static/styles.css"/></head><body><img src="/image.png"/></body></html>';
+
+  test("staticFiles mode strips leading slashes from src/href attributes", () => {
+    // config comes from this repo's real app.config.ts, which doesn't set
+    // staticFiles explicitly — defaultConfig has it as true.
+    const result = modifierHtml(html);
+    expect(result).toContain('href="static/styles.css"');
+    expect(result).toContain('src="image.png"');
+  });
+
+  test("does not touch a protocol-relative URL (//...)", () => {
+    const withProtocolRelative = '<script src="//cdn.example.com/x.js"></script>';
+    expect(modifierHtml(withProtocolRelative)).toContain('src="//cdn.example.com/x.js"');
+  });
+
+  test("also minifies when config.build.minify is true (real config default)", () => {
+    const spaced = '<html>\n  <body>\n    <img src="/image.png"/>\n  </body>\n</html>';
+    const result = modifierHtml(spaced);
+    expect(result).not.toContain("\n");
+  });
+});
+
+describe("build (integration)", () => {
+  afterEach(() => {
+    fs.rmSync(buildPath, { recursive: true, force: true });
+  });
+
+  test("writes one HTML file per route plus static CSS/JS, then exits", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
+
+    function PageA() {
+      return <div>page a content</div>;
+    }
+    function PageB() {
+      return <div>page b content</div>;
+    }
+
+    await build({ "/": PageA, "/about": PageB });
+
+    expect(fs.existsSync(path.join(buildPath, "index.html"))).toBe(true);
+    expect(fs.existsSync(path.join(buildPath, "about.html"))).toBe(true);
+    expect(fs.existsSync(path.join(buildPath, "static", "styles.css"))).toBe(true);
+    expect(fs.existsSync(path.join(buildPath, "static", "script.js"))).toBe(true);
+
+    expect(fs.readFileSync(path.join(buildPath, "index.html"), "utf-8")).toContain("page a content");
+    expect(fs.readFileSync(path.join(buildPath, "about.html"), "utf-8")).toContain("page b content");
+
+    expect(exitSpy).toHaveBeenCalledWith(0);
+    exitSpy.mockRestore();
+  }, 15000);
+
+  test("copies assetsDir contents into outDir", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
+
+    function Home() {
+      return <div>home</div>;
+    }
+    await build({ "/": Home });
+
+    // app-src/assets/image.png is the real project's only asset today.
+    expect(fs.existsSync(path.join(buildPath, "image.png"))).toBe(true);
+
+    exitSpy.mockRestore();
+  }, 15000);
+});

@@ -1,0 +1,41 @@
+@mixin reset {
+  margin: 0;
+  padding: 0;
+
+  color: unset;
+  background: unset;
+
+  font-size: unset;
+  font-weight: unset;
+  font-family: unset;
+  text-decoration: none;
+
+  border: unset;
+  outline: unset;
+  list-style: none;
+  box-sizing: border-box;
+
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+body,
+#root,
+p,
+span,
+div,
+li,
+ul,
+ol,
+a,
+button,
+input,
+textarea {
+  @include reset;
+}

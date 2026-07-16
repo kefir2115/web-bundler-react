@@ -1,0 +1,81 @@
+import { describe, test, expect, beforeEach } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { mountRouter } from "@client/mount";
+import { Router, Route } from "@components/Router";
+
+// DOM is registered process-wide via --preload for this invocation (see
+// tests/dom-preload.ts and the "test:dom" script) — no per-file
+// register/unregister, since multiple *.client.test.tsx files each doing
+// their own beforeAll/afterAll while running in the same process caused a
+// real "multiple renderers concurrently rendering the same context
+// provider" warning (confirmed).
+
+function Home() {
+  return <span data-testid="home">home page</span>;
+}
+function About() {
+  return <span data-testid="about">about page</span>;
+}
+
+function router() {
+  return (
+    <Router>
+      <Route path="/" component={Home} />
+      <Route path="/about" component={About} />
+    </Router>
+  );
+}
+
+// hydrateRoot hydrates existing markup rather than building fresh — mirror
+// real usage (server sends pre-rendered HTML, client hydrates against it)
+// by seeding #root with the same component's SSR output first.
+function seedSsrMarkup(Page: () => React.ReactNode) {
+  document.body.innerHTML = `<div id="root">${renderToStaticMarkup(<Page />)}</div>`;
+}
+
+beforeEach(() => {
+  window.history.pushState(null, "", "/");
+});
+
+describe("mountRouter (with DOM)", () => {
+  test("hydrates the component matching the current pathname", async () => {
+    window.history.pushState(null, "", "/about");
+    seedSsrMarkup(About);
+    mountRouter(router());
+    await Bun.sleep(20); // let hydrateRoot's microtask flush
+
+    expect(document.getElementById("root")?.querySelector('[data-testid="about"]')).not.toBeNull();
+  });
+
+  test("hydrates '/' correctly", async () => {
+    window.history.pushState(null, "", "/");
+    seedSsrMarkup(Home);
+    mountRouter(router());
+    await Bun.sleep(20);
+
+    expect(document.getElementById("root")?.querySelector('[data-testid="home"]')).not.toBeNull();
+  });
+
+  test("no matching route for the current pathname: does not throw, leaves #root untouched", async () => {
+    window.history.pushState(null, "", "/does-not-exist");
+    document.body.innerHTML = '<div id="root"></div>';
+    expect(() => mountRouter(router())).not.toThrow();
+    await Bun.sleep(20);
+
+    expect(document.getElementById("root")?.innerHTML).toBe("");
+  });
+
+  test("dispatches app-hydrated with the real React version after hydration", async () => {
+    window.history.pushState(null, "", "/");
+    seedSsrMarkup(Home);
+    const events: CustomEvent[] = [];
+    window.addEventListener("app-hydrated", ((e: Event) => events.push(e as CustomEvent)) as EventListener);
+
+    mountRouter(router());
+    await Bun.sleep(20);
+
+    expect(events.length).toBe(1);
+    expect(typeof events[0]!.detail.reactVersion).toBe("string");
+    expect(events[0]!.detail.reactVersion.length).toBeGreaterThan(0);
+  });
+});
