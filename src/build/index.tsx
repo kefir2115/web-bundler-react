@@ -1,4 +1,3 @@
-import { buildClient } from "@client/clientUtils";
 import { ScssBundler } from "@client/scss";
 import { renderToString } from "react-dom/server";
 import fs from "fs";
@@ -7,6 +6,7 @@ import path from "path";
 import chalk from "chalk";
 import type { ComponentType } from "react";
 import { buildPath, config } from "@constants/values";
+import { buildRouteScripts } from "./routeEntries";
 
 interface Item {
   name: string;
@@ -22,8 +22,9 @@ export function routeToFile(routePath: string): string {
   return routePath === "/" ? "index.html" : `${routePath.replace(/^\//, "")}.html`;
 }
 
-function buildHTML(Page: ComponentType): () => Promise<string> {
-  return async () => renderToString(<HtmlTemplate page={<Page />} />);
+function buildHTML(Page: ComponentType, script: string): () => Promise<string> {
+  return async () =>
+    renderToString(<HtmlTemplate page={<Page />} script={{ src: `/${script}`, module: true }} />);
 }
 
 export function minifyHtml(content: string): string {
@@ -48,10 +49,6 @@ async function buildCSS(): Promise<string> {
     const scss = new ScssBundler();
     resolve(scss.getCSSBundle());
   });
-}
-
-async function buildTsx(): Promise<string> {
-  return await buildClient();
 }
 
 function prepareDistLocation(items: Item[]) {
@@ -79,29 +76,34 @@ function copyAssets() {
 }
 
 export async function build(routes: Record<string, ComponentType>) {
+  const cssItem: Item = {
+    name: chalk.hex("#235997")("CSS"),
+    build: buildCSS,
+    file: "static/styles.css",
+  };
+
+  const totalStart = Date.now();
+  // static/ dir (needed by both CSS and the JS outputs below) + dist root
+  // come from this one dirname, so JS doesn't need its own item entry here.
+  prepareDistLocation([cssItem]);
+
+  copyAssets();
+
+  const jsStart = Date.now();
+  const scriptByRoute = await buildRouteScripts(routes);
+  console.log(
+    chalk.italic(`${chalk.hex("#F7DF1E")("JS")} bundled in ${Date.now() - jsStart}ms`),
+  );
+
   const items: Item[] = [
     ...Object.entries(routes).map(([routePath, Page]) => ({
       name: chalk.hex("#E34C26")(`HTML ${routePath}`),
-      build: buildHTML(Page),
+      build: buildHTML(Page, scriptByRoute[routePath]!),
       file: routeToFile(routePath),
       modifier: modifierHtml,
     })),
-    {
-      name: chalk.hex("#235997")("CSS"),
-      build: buildCSS,
-      file: "static/styles.css",
-    },
-    {
-      name: chalk.hex("#F7DF1E")("JS"),
-      build: buildTsx,
-      file: "static/script.js",
-    },
+    cssItem,
   ];
-
-  const totalStart = Date.now();
-  prepareDistLocation(items);
-
-  copyAssets();
 
   for (const item of items) {
     const start = Date.now();

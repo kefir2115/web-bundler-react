@@ -22,15 +22,15 @@ afterEach(() => {
 
 describe("buildClient", () => {
   test("builds the real project entry (app-src/app.tsx) successfully", async () => {
-    const output = await buildClient();
-    expect(typeof output).toBe("string");
+    const [artifact] = await buildClient();
+    const output = await artifact!.text();
     expect(output.length).toBeGreaterThan(0);
   });
 
   test("builds a valid custom entrypoint and includes its content", async () => {
     const entry = tmpEntry(`console.log("marker-value-12345");`);
-    const output = await buildClient(entry);
-    expect(output).toContain("marker-value-12345");
+    const [artifact] = await buildClient([entry]);
+    expect(await artifact!.text()).toContain("marker-value-12345");
   });
 
   test("a broken entrypoint throws, not a silent empty string", async () => {
@@ -41,7 +41,7 @@ describe("buildClient", () => {
     // defaults. Still correct either way: this asserts errors genuinely
     // propagate, not the specific wrapped message.
     const entry = tmpEntry(`this is not valid syntax @#$(`);
-    await expect(buildClient(entry)).rejects.toThrow();
+    await expect(buildClient([entry])).rejects.toThrow();
   });
 
   test("an entrypoint that imports and uses a nonexistent module throws", async () => {
@@ -49,7 +49,7 @@ describe("buildClient", () => {
     // dead-code-eliminated before Bun ever attempts to resolve it,
     // silently succeeding instead of failing (confirmed).
     const entry = tmpEntry(`import { x } from "./does-not-exist-anywhere";\nconsole.log(x);`);
-    await expect(buildClient(entry)).rejects.toThrow();
+    await expect(buildClient([entry])).rejects.toThrow();
   });
 
   test("results.success === false is handled with the wrapped error message (mocked — real Bun.build defaults to throwing instead, see above)", async () => {
@@ -59,7 +59,7 @@ describe("buildClient", () => {
       outputs: [],
     } as any);
 
-    await expect(buildClient("/irrelevant/path.tsx")).rejects.toThrow(
+    await expect(buildClient(["/irrelevant/path.tsx"])).rejects.toThrow(
       /Failed to build client:\nmocked failure reason/,
     );
 

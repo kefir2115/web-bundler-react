@@ -34,15 +34,54 @@ describe("createServer routing", () => {
     expect(body).not.toContain("home content");
   });
 
-  test("GET /static/script.js returns the built client bundle", async () => {
-    const server = testServer();
-    const res = await server.fetch(new Request("http://localhost/static/script.js"));
+  function scriptSrcFrom(html: string): string {
+    const match = /<script[^>]*src="([^"]+)"[^>]*type="module"/.exec(html);
+    if (!match) throw new Error(`No module script tag found in: ${html}`);
+    return match[1]!;
+  }
 
+  test("GET / embeds a content-hashed script src, and that URL serves real JS", async () => {
+    const server = testServer();
+    const html = await (await server.fetch(new Request("http://localhost/"))).text();
+    const src = scriptSrcFrom(html);
+
+    // Content-hashed (build/routeEntries.ts's buildClient naming), not the
+    // fixed "script.js" of before — e.g. /static/index.ab12cd34.js.
+    expect(src).toMatch(/^\/static\/index\.[^/]+\.js$/);
+
+    const res = await server.fetch(new Request(`http://localhost${src}`));
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("application/javascript");
-    const body = await res.text();
-    expect(body.length).toBeGreaterThan(0);
+    expect((await res.text()).length).toBeGreaterThan(0);
   }, 10000);
+
+  test("/ and /about embed distinct script URLs serving distinct bundles", async () => {
+    const server = testServer();
+    const [homeHtml, aboutHtml] = await Promise.all([
+      (await server.fetch(new Request("http://localhost/"))).text(),
+      (await server.fetch(new Request("http://localhost/about"))).text(),
+    ]);
+    const homeSrc = scriptSrcFrom(homeHtml);
+    const aboutSrc = scriptSrcFrom(aboutHtml);
+    expect(homeSrc).not.toBe(aboutSrc);
+
+    const [homeJs, aboutJs] = await Promise.all([
+      (await server.fetch(new Request(`http://localhost${homeSrc}`))).text(),
+      (await server.fetch(new Request(`http://localhost${aboutSrc}`))).text(),
+    ]);
+    expect(homeJs).not.toBe(aboutJs);
+  }, 10000);
+
+  test("GET /static/no-such-route.js 404s", async () => {
+    const server = testServer();
+    const res = await server.fetch(new Request("http://localhost/static/no-such-route.js"));
+
+    expect(res.status).toBe(404);
+  });
+
+  test("routes that would collide on the same script slug fail loudly at server creation", () => {
+    expect(() => createServer({ "/": Home, "/index": About })).toThrow(/same script slug/);
+  });
 
   test("GET /static/styles.css returns the compiled CSS", async () => {
     const server = testServer();

@@ -8,7 +8,15 @@ export function mountRouter(router: ReactElement) {
   const routes = collectRoutes(router);
   const matched = routes[window.location.pathname];
   if (!matched) return;
-  const Page: ComponentType = matched;
+
+  hydratePage(matched);
+}
+
+// Used by generated per-route entry files, which already know their own
+// page — no route table, no pathname lookup, so only that page's code ever
+// ships to the client for that route.
+export function hydratePage(Page: ComponentType) {
+  if (typeof document === "undefined") return;
 
   const rootEl = document.getElementById("root")!;
 

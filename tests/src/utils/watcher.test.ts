@@ -83,6 +83,25 @@ describe("FileWatcher", () => {
     expect(fired).toBe(false);
   });
 
+  test("creating a previously-nonexistent ignored directory does not trigger the callback", async () => {
+    // Regression: an ignored dir's own creation event reports its bare name
+    // with no trailing slash (e.g. "node_modules", not "node_modules/..."),
+    // which a naive `startsWith("node_modules/")` check misses — this used
+    // to leak one HMR event per fresh build (.build-cache didn't exist yet)
+    // and caused an infinite reload loop (write generated file -> HMR
+    // reload -> new request -> write again).
+    let fired = false;
+    watcher.watchForFileChanges(() => {
+      fired = true;
+    });
+    await Bun.sleep(50);
+    fs.mkdirSync(path.join(tmpDir, "node_modules"));
+    fs.writeFileSync(path.join(tmpDir, "node_modules", "vendor.js"), "");
+    await Bun.sleep(500);
+
+    expect(fired).toBe(false);
+  });
+
   test("changes outside ignored directories still trigger the callback", async () => {
     const eventPromise = waitForCallback((cb) => watcher.watchForFileChanges(cb));
     await Bun.sleep(50);

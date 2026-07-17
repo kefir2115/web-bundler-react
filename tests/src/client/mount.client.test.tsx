@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { mountRouter } from "@client/mount";
+import { mountRouter, hydratePage } from "@client/mount";
 import { Router, Route } from "@components/Router";
 
 // DOM is registered process-wide via --preload for this invocation (see
@@ -77,5 +77,17 @@ describe("mountRouter (with DOM)", () => {
     expect(events.length).toBe(1);
     expect(typeof events[0]!.detail.reactVersion).toBe("string");
     expect(events[0]!.detail.reactVersion.length).toBeGreaterThan(0);
+  });
+});
+
+// Generated per-route entry files call this directly with their own page —
+// no route table, no pathname lookup.
+describe("hydratePage (with DOM)", () => {
+  test("hydrates the given component directly", async () => {
+    seedSsrMarkup(About);
+    hydratePage(About);
+    await Bun.sleep(20);
+
+    expect(document.getElementById("root")?.querySelector('[data-testid="about"]')).not.toBeNull();
   });
 });

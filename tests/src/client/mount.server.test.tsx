@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { mountRouter } from "@client/mount";
+import { mountRouter, hydratePage } from "@client/mount";
 import { Router, Route } from "@components/Router";
 
 function Home() {
@@ -16,5 +16,11 @@ describe("mountRouter (no DOM)", () => {
       </Router>
     );
     expect(() => mountRouter(router)).not.toThrow();
+  });
+});
+
+describe("hydratePage (no DOM)", () => {
+  test("is a safe no-op when there is no document", () => {
+    expect(() => hydratePage(Home)).not.toThrow();
   });
 });

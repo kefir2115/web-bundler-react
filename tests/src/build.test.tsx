@@ -3,6 +3,8 @@ import fs from "fs";
 import path from "path";
 import { routeToFile, minifyHtml, modifierHtml, build } from "@build";
 import { buildPath } from "@constants/values";
+import { Home } from "../../app-src/pages/Home";
+import { About } from "../../app-src/pages/About";
 
 describe("routeToFile", () => {
   test("root path maps to index.html", () => {
@@ -71,22 +73,32 @@ describe("build (integration)", () => {
   test("writes one HTML file per route plus static CSS/JS, then exits", async () => {
     const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
 
-    function PageA() {
-      return <div>page a content</div>;
-    }
-    function PageB() {
-      return <div>page b content</div>;
-    }
-
-    await build({ "/": PageA, "/about": PageB });
+    // resolveEntryPaths derives each route's JS entry from app-src/pages/ by
+    // matching component.name against that file's exports — Home/About are
+    // the real, on-disk pages, not test-local stand-ins, since that lookup
+    // needs a real backing file.
+    await build({ "/": Home, "/about": About });
 
     expect(fs.existsSync(path.join(buildPath, "index.html"))).toBe(true);
     expect(fs.existsSync(path.join(buildPath, "about.html"))).toBe(true);
     expect(fs.existsSync(path.join(buildPath, "static", "styles.css"))).toBe(true);
-    expect(fs.existsSync(path.join(buildPath, "static", "script.js"))).toBe(true);
 
-    expect(fs.readFileSync(path.join(buildPath, "index.html"), "utf-8")).toContain("page a content");
-    expect(fs.readFileSync(path.join(buildPath, "about.html"), "utf-8")).toContain("page b content");
+    const indexHtml = fs.readFileSync(path.join(buildPath, "index.html"), "utf-8");
+    const aboutHtml = fs.readFileSync(path.join(buildPath, "about.html"), "utf-8");
+    expect(indexHtml).toContain("Hi from SSR!");
+    expect(aboutHtml).toContain("This is the about page.");
+
+    // Each route's own hashed, split entry script — not a single shared
+    // static/script.js — plus disjoint filenames between the two routes.
+    // staticFiles: true (real project default) means modifierHtml strips
+    // the leading slash, so the src may or may not have one.
+    const indexScript = /<script[^>]*src="\/?(static\/index\.[^"]+\.js)"/.exec(indexHtml)?.[1];
+    const aboutScript = /<script[^>]*src="\/?(static\/about\.[^"]+\.js)"/.exec(aboutHtml)?.[1];
+    expect(indexScript).toBeTruthy();
+    expect(aboutScript).toBeTruthy();
+    expect(indexScript).not.toBe(aboutScript);
+    expect(fs.existsSync(path.join(buildPath, indexScript!))).toBe(true);
+    expect(fs.existsSync(path.join(buildPath, aboutScript!))).toBe(true);
 
     expect(exitSpy).toHaveBeenCalledWith(0);
     exitSpy.mockRestore();
@@ -95,9 +107,6 @@ describe("build (integration)", () => {
   test("copies assetsDir contents into outDir", async () => {
     const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
 
-    function Home() {
-      return <div>home</div>;
-    }
     await build({ "/": Home });
 
     // app-src/assets/image.png is the real project's only asset today.

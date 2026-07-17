@@ -18,7 +18,11 @@ const defaultConfig: Config = {
       debounceMs: 0,
     },
     watcher: {
-      ignore: ["node_modules", ".git"],
+      // .build-cache is where routeEntries.ts writes generated per-route
+      // entry files, including on every dev request — without this, that
+      // write itself triggers an HMR reload, which makes another request,
+      // which writes again: an infinite reload loop.
+      ignore: ["node_modules", ".git", ".build-cache"],
     },
     server: {
       host: "localhost",

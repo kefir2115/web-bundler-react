@@ -1,12 +1,20 @@
 import { appEntry, config, isDev } from "@constants/values";
 
-// entrypoint defaults to the real appEntry singleton; overridable only so
-// tests can point at a deliberately-broken entry to exercise the failure
-// path without mutating real project source.
-export async function buildClient(entrypoint: string = appEntry): Promise<string> {
+// entrypoints defaults to the real appEntry singleton; overridable only so
+// tests/dev mode can point elsewhere without mutating real project source.
+// Entry filenames are always content-hashed (dev included) — a route's
+// script URL should reflect what's actually in it, not a fixed name reused
+// across edits. splitting on (prod's multi-route build) additionally
+// extracts code shared across entrypoints into its own chunk.
+export async function buildClient(
+  entrypoints: string[] = [appEntry],
+  splitting = false,
+): Promise<Bun.BuildArtifact[]> {
   const results = await Bun.build({
-    entrypoints: [entrypoint],
+    entrypoints,
     minify: isDev ? false : config.build.minify,
+    splitting,
+    naming: { entry: "static/[name].[hash].js", chunk: "static/chunk-[hash].[ext]" },
   });
 
   if (!results.success) {
@@ -14,5 +22,5 @@ export async function buildClient(entrypoint: string = appEntry): Promise<string
     throw new Error(`Failed to build client:\n${messages}`);
   }
 
-  return await results.outputs[0]!.text();
+  return results.outputs;
 }

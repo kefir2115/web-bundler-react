@@ -18,7 +18,10 @@ export class FileWatcher {
 
   private onFileChange(fileName: string, eventType: fs.WatchEventType) {
     if (!this.changeCallback) return;
-    if (config.dev.watcher.ignore.some((dir) => fileName.startsWith(`${dir}/`))) return;
+    // A directory's own creation event reports its bare name with no
+    // trailing slash (e.g. ".build-cache", not ".build-cache/..."), so the
+    // prefix check alone misses it — match the bare name too.
+    if (config.dev.watcher.ignore.some((dir) => fileName === dir || fileName.startsWith(`${dir}/`))) return;
 
     const [extension, ...nameParts] = fileName.split(".").reverse();
     const name = nameParts.reverse().join(".");
