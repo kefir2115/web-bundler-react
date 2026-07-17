@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mountRouter, hydratePage } from "@client/mount";
 import { Router, Route } from "@components/Router";
+import { RouteParamsProvider, useParams } from "@components/providers/RouteParamsProvider";
 
 // DOM is registered process-wide via --preload for this invocation (see
 // tests/dom-preload.ts and the "test:dom" script) — no per-file
@@ -89,5 +90,56 @@ describe("hydratePage (with DOM)", () => {
     await Bun.sleep(20);
 
     expect(document.getElementById("root")?.querySelector('[data-testid="about"]')).not.toBeNull();
+  });
+
+  test("with a route pattern, exposes the matched :id via useParams", async () => {
+    function Product() {
+      const { id } = useParams<{ id: string }>();
+      return <span data-testid="product">{id}</span>;
+    }
+
+    window.history.pushState(null, "", "/product/42");
+    // Mirrors what server.tsx actually sends: SSR markup rendered with the
+    // real params in a RouteParamsProvider, not the bare component — the
+    // bare component's useParams() would render empty text server-side and
+    // trip a genuine hydration mismatch against the "42" hydratePage produces.
+    seedSsrMarkup(() => (
+      <RouteParamsProvider params={{ id: "42" }}>
+        <Product />
+      </RouteParamsProvider>
+    ));
+    hydratePage(Product, "/product/:id");
+    await Bun.sleep(20);
+
+    expect(document.getElementById("root")?.querySelector('[data-testid="product"]')?.textContent).toBe("42");
+  });
+});
+
+describe("mountRouter with dynamic routes (with DOM)", () => {
+  function Product() {
+    const { id } = useParams<{ id: string }>();
+    return <span data-testid="product">{id}</span>;
+  }
+
+  function dynamicRouter() {
+    return (
+      <Router>
+        <Route path="/" component={Home} />
+        <Route path="/product/:id" component={Product} />
+      </Router>
+    );
+  }
+
+  test("matches a dynamic route and exposes its param via useParams", async () => {
+    window.history.pushState(null, "", "/product/7");
+    seedSsrMarkup(() => (
+      <RouteParamsProvider params={{ id: "7" }}>
+        <Product />
+      </RouteParamsProvider>
+    ));
+    mountRouter(dynamicRouter());
+    await Bun.sleep(20);
+
+    expect(document.getElementById("root")?.querySelector('[data-testid="product"]')?.textContent).toBe("7");
   });
 });

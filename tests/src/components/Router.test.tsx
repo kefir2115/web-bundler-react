@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { Router, Route, collectRoutes } from "@components/Router";
+import { Router, Route, collectRoutes, matchPath, matchRoute } from "@components/Router";
 
 function Home() {
   return null;
@@ -82,5 +82,60 @@ describe("collectRoutes", () => {
       </Router>
     );
     expect(collectRoutes(router)).toEqual({ "/": Home });
+  });
+});
+
+describe("matchPath", () => {
+  test("exact static match has no params", () => {
+    expect(matchPath("/about", "/about")).toEqual({});
+  });
+
+  test("static mismatch returns null", () => {
+    expect(matchPath("/about", "/home")).toBeNull();
+  });
+
+  test("single dynamic segment binds a param", () => {
+    expect(matchPath("/product/:id", "/product/42")).toEqual({ id: "42" });
+  });
+
+  test("multiple dynamic segments bind multiple params", () => {
+    expect(matchPath("/users/:userId/posts/:postId", "/users/7/posts/99")).toEqual({
+      userId: "7",
+      postId: "99",
+    });
+  });
+
+  test("mismatched segment count returns null", () => {
+    expect(matchPath("/product/:id", "/product/42/reviews")).toBeNull();
+  });
+
+  test("decodes URI-encoded param values", () => {
+    expect(matchPath("/search/:term", "/search/hello%20world")).toEqual({ term: "hello world" });
+  });
+
+  test("root pattern only matches root path", () => {
+    expect(matchPath("/", "/")).toEqual({});
+    expect(matchPath("/", "/about")).toBeNull();
+  });
+});
+
+describe("matchRoute", () => {
+  function Product() {
+    return null;
+  }
+
+  test("finds the matching route and returns its component + params", () => {
+    const routes = { "/": Home, "/about": About, "/product/:id": Product };
+    expect(matchRoute(routes, "/product/42")).toEqual({ component: Product, params: { id: "42" } });
+  });
+
+  test("returns null when no route matches", () => {
+    const routes = { "/": Home, "/about": About };
+    expect(matchRoute(routes, "/does-not-exist")).toBeNull();
+  });
+
+  test("static routes still resolve with empty params", () => {
+    const routes = { "/": Home, "/about": About };
+    expect(matchRoute(routes, "/about")).toEqual({ component: About, params: {} });
   });
 });

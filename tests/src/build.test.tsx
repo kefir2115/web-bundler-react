@@ -5,6 +5,7 @@ import { routeToFile, minifyHtml, modifierHtml, build } from "@build";
 import { buildPath } from "@constants/values";
 import { Home } from "../../app-src/pages/Home";
 import { About } from "../../app-src/pages/About";
+import { Product } from "../../app-src/pages/Product";
 
 describe("routeToFile", () => {
   test("root path maps to index.html", () => {
@@ -113,5 +114,21 @@ describe("build (integration)", () => {
     expect(fs.existsSync(path.join(buildPath, "image.png"))).toBe(true);
 
     exitSpy.mockRestore();
+  }, 15000);
+
+  test("skips dynamic routes (no single param value to prerender), still builds static ones", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
+    const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+
+    await build({ "/": Home, "/product/:id": Product });
+
+    expect(fs.existsSync(path.join(buildPath, "index.html"))).toBe(true);
+    // ":" can't survive into a filename, and this route was never meant to
+    // reach fs.writeFileSync at all — it's skipped before build gets there.
+    expect(fs.existsSync(path.join(buildPath, "product"))).toBe(false);
+    expect(logSpy.mock.calls.flat().join(" ")).toContain("/product/:id");
+
+    exitSpy.mockRestore();
+    logSpy.mockRestore();
   }, 15000);
 });

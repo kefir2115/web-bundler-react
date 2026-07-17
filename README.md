@@ -75,9 +75,37 @@ export default router;
 
 `<Router>`/`<Route>` never actually render — they're a declarative tree the
 framework walks (`collectRoutes()`) to build a `path -> component` table.
-This is phase-1 routing: exact-path matching only, full-page-reload
-navigation (plain `<a href>`, no client-side transitions), no nested routes
-or dynamic segments (`/posts/:id`) yet.
+This is phase-1 routing: full-page-reload navigation (plain `<a href>`, no
+client-side transitions), no nested routes yet.
+
+### Dynamic segments
+
+A path segment prefixed with `:` matches any single segment and is exposed
+to the page via `useParams()`:
+
+```tsx
+import { Route } from "@components/Router";
+import { useParams } from "@components/providers/RouteParamsProvider";
+
+<Route path="/product/:id" component={Product} />;
+
+function Product() {
+  const { id } = useParams<{ id: string }>();
+  return <span>Viewing product #{id}</span>;
+}
+```
+
+`useParams()` returns the same value on the server (read from Hono's
+`c.req.param()`) and after hydration (re-derived from
+`window.location.pathname` against the route's own pattern) — no hydration
+mismatch. See `app-src/pages/Product.tsx` for a working example, routed at
+`/product/:id`.
+
+Dynamic routes only work when served by `server.tsx` (`bun run dev`/`hot`,
+or a deployed server) — `bun run build`'s static export renders one HTML
+file per route, and a dynamic route has no single param value to prerender.
+`bun run build` skips them with a console warning; only static routes make
+it into `dist/`.
 
 ## Per-page `<head>` content
 

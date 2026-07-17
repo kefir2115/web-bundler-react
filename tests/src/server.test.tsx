@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { createServer } from "@server";
+import { useParams } from "@components/providers/RouteParamsProvider";
 
 function Home() {
   return <span>home content</span>;
@@ -7,9 +8,13 @@ function Home() {
 function About() {
   return <span>about content</span>;
 }
+function Product() {
+  const { id } = useParams<{ id: string }>();
+  return <span>{`product ${id}`}</span>;
+}
 
 function testServer() {
-  return createServer({ "/": Home, "/about": About });
+  return createServer({ "/": Home, "/about": About, "/product/:id": Product });
 }
 
 describe("createServer routing", () => {
@@ -71,6 +76,26 @@ describe("createServer routing", () => {
     ]);
     expect(homeJs).not.toBe(aboutJs);
   }, 10000);
+
+  test("GET /product/42 renders Product with the :id param resolved via useParams", async () => {
+    const server = testServer();
+    const res = await server.fetch(new Request("http://localhost/product/42"));
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(body).toContain("product 42");
+  });
+
+  test("GET /product/7 and /product/42 render distinct param values from the same route", async () => {
+    const server = testServer();
+    const [seven, fortyTwo] = await Promise.all([
+      (await server.fetch(new Request("http://localhost/product/7"))).text(),
+      (await server.fetch(new Request("http://localhost/product/42"))).text(),
+    ]);
+
+    expect(seven).toContain("product 7");
+    expect(fortyTwo).toContain("product 42");
+  });
 
   test("GET /static/no-such-route.js 404s", async () => {
     const server = testServer();

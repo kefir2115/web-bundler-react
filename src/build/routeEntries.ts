@@ -12,7 +12,10 @@ interface EntryInfo {
 const entryCacheDir = path.resolve(process.cwd(), ".build-cache/entry");
 
 export function slugFromRoute(routePath: string): string {
-  return routePath === "/" ? "index" : routePath.replace(/^\//, "").replace(/\//g, "-");
+  // ":" (dynamic segments, e.g. "/product/:id") is stripped rather than
+  // kept — it's invalid in Windows filenames and this slug becomes both a
+  // generated .tsx filename and a /static/<slug>.js URL segment.
+  return routePath === "/" ? "index" : routePath.replace(/^\//, "").replace(/\//g, "-").replace(/:/g, "");
 }
 
 // Finds each route's page file with zero annotation anywhere: component.name
@@ -62,7 +65,10 @@ function generateEntryFiles(entries: Record<string, EntryInfo>): Record<string, 
         entryFile,
         `import { hydratePage } from "@client/mount";\n` +
           `import { ${exportName} as Page } from "${importPath}";\n\n` +
-          `hydratePage(Page);\n`,
+          // JSON.stringify so a route pattern can never break out of the
+          // string literal — routePath is developer-authored, not user
+          // input, but this is free correctness.
+          `hydratePage(Page, ${JSON.stringify(routePath)});\n`,
       );
 
       return [routePath, entryFile];

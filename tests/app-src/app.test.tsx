@@ -2,6 +2,7 @@ import { describe, test, expect } from "bun:test";
 import { collectRoutes } from "@components/Router";
 import { Home } from "../../app-src/pages/Home";
 import { About } from "../../app-src/pages/About";
+import { Product } from "../../app-src/pages/Product";
 import router from "../../app-src/app";
 
 // No DOM registered — importing app.tsx triggers its top-level
@@ -9,9 +10,9 @@ import router from "../../app-src/app";
 // `await import(appEntry)` on the server); mountRouter's own
 // `typeof document === "undefined"` guard makes this a safe no-op here.
 describe("app-src/app.tsx router tree", () => {
-  test("declares exactly / -> Home and /about -> About", () => {
+  test("declares exactly / -> Home, /about -> About, /product/:id -> Product", () => {
     const routes = collectRoutes(router);
-    expect(routes).toEqual({ "/": Home, "/about": About });
+    expect(routes).toEqual({ "/": Home, "/about": About, "/product/:id": Product });
   });
 
   test("importing the entry module (with its mountRouter side effect) does not throw without a DOM", () => {

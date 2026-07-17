@@ -23,4 +23,8 @@ describe("hydratePage (no DOM)", () => {
   test("is a safe no-op when there is no document", () => {
     expect(() => hydratePage(Home)).not.toThrow();
   });
+
+  test("is a safe no-op when there is no document, even with a route pattern", () => {
+    expect(() => hydratePage(Home, "/product/:id")).not.toThrow();
+  });
 });

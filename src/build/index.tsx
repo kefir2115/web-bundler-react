@@ -75,7 +75,31 @@ function copyAssets() {
   fs.cpSync(config.build.assetsDir, config.build.outDir, { recursive: true });
 }
 
+// A static build writes one HTML file per route, so a dynamic route (e.g.
+// "/product/:id") has no single param value to prerender — there's no
+// server left afterward to resolve ":id" per-request. Those routes still
+// work under `bun run dev`/a deployed server.tsx; they're just not part of
+// the static dist/ output.
+function splitStaticRoutes(routes: Record<string, ComponentType>) {
+  const staticRoutes: Record<string, ComponentType> = {};
+  const skipped: string[] = [];
+
+  for (const [routePath, Page] of Object.entries(routes)) {
+    if (routePath.includes(":")) skipped.push(routePath);
+    else staticRoutes[routePath] = Page;
+  }
+
+  return { staticRoutes, skipped };
+}
+
 export async function build(routes: Record<string, ComponentType>) {
+  const { staticRoutes, skipped } = splitStaticRoutes(routes);
+  if (skipped.length) {
+    console.log(
+      chalk.yellow(`[Build] Skipping dynamic route(s) (no param values to prerender): ${skipped.join(", ")}`),
+    );
+  }
+
   const cssItem: Item = {
     name: chalk.hex("#235997")("CSS"),
     build: buildCSS,
@@ -90,13 +114,13 @@ export async function build(routes: Record<string, ComponentType>) {
   copyAssets();
 
   const jsStart = Date.now();
-  const scriptByRoute = await buildRouteScripts(routes);
+  const scriptByRoute = await buildRouteScripts(staticRoutes);
   console.log(
     chalk.italic(`${chalk.hex("#F7DF1E")("JS")} bundled in ${Date.now() - jsStart}ms`),
   );
 
   const items: Item[] = [
-    ...Object.entries(routes).map(([routePath, Page]) => ({
+    ...Object.entries(staticRoutes).map(([routePath, Page]) => ({
       name: chalk.hex("#E34C26")(`HTML ${routePath}`),
       build: buildHTML(Page, scriptByRoute[routePath]!),
       file: routeToFile(routePath),

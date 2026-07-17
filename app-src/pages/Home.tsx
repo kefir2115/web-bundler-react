@@ -19,6 +19,9 @@ export function Home() {
       <div>
         <a href="/about">About</a>
       </div>
+      <div>
+        <a href="/product/1">Product 1</a>
+      </div>
     </div>
   );
 }

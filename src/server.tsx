@@ -4,6 +4,7 @@ import { renderToReadableStream } from "react-dom/server";
 import type { ComponentType } from "react";
 import { buildRouteScript, slugFromRoute } from "@build/routeEntries";
 import { HtmlTemplate } from "@pages/html/HtmlTemplate";
+import { RouteParamsProvider } from "@components/providers/RouteParamsProvider";
 import { ScssBundler } from "@client/scss";
 import { FileWatcher } from "@utils/watcher";
 import { serveStatic, websocket } from "hono/bun";
@@ -89,7 +90,14 @@ export function createServer(routes: Record<string, ComponentType>) {
       scriptCache.set(path.basename(scriptPath), artifact);
 
       const stream = await renderToReadableStream(
-        <HtmlTemplate page={<Page />} script={{ src: `/${scriptPath}`, module: true }} />,
+        <HtmlTemplate
+          page={
+            <RouteParamsProvider params={c.req.param()}>
+              <Page />
+            </RouteParamsProvider>
+          }
+          script={{ src: `/${scriptPath}`, module: true }}
+        />,
       );
 
       return c.body(stream, 200, {
