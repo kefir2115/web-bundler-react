@@ -6,7 +6,7 @@ import { buildRouteScript, slugFromRoute } from "@build/routeEntries";
 import { HtmlTemplate } from "@pages/html/HtmlTemplate";
 import { RouteParamsProvider } from "@components/providers/RouteParamsProvider";
 import { SearchParamsProvider } from "@components/providers/SearchParamsProvider";
-import { toHonoPattern, type LayoutComponent } from "@components/Router";
+import { routeTier, toHonoPattern, type LayoutComponent } from "@components/Router";
 import { ScssBundler } from "@client/scss";
 import { FileWatcher } from "@utils/watcher";
 import { serveStatic, websocket } from "hono/bun";
@@ -89,7 +89,15 @@ export function createServer(
 
   if (config.dev.hmr.enabled) app.get("/ws", getWebSocket(watcher));
 
-  for (const [routePath, Page] of Object.entries(routes)) {
+  // Registration order is match order for two of Hono's own overlapping
+  // dynamic patterns (confirmed directly — it does not resolve by
+  // specificity on its own), so routes are registered most-specific tier
+  // first: static, then plain dynamic (":id"), then catch-all ("*rest").
+  // Otherwise "/docs/:id" and "/docs/*rest" would silently resolve by
+  // whichever happened to be declared first in app.tsx.
+  const orderedRoutes = Object.entries(routes).sort(([a], [b]) => routeTier(a) - routeTier(b));
+
+  for (const [routePath, Page] of orderedRoutes) {
     const Layout = layouts[routePath];
 
     app.get(toHonoPattern(routePath), ...assetMiddleware, async (c) => {

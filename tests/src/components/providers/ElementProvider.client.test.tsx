@@ -39,7 +39,20 @@ describe("Portal (client, happy-dom)", () => {
     expect(document.head.querySelector("title")?.textContent).toBe("Client Title");
   });
 
-  test("removes stale SSR-marked head content on mount, without duplicating", () => {
+  test("does not manually remove a pre-existing SSR-marked title (React 19 owns deduping that itself)", () => {
+    // Portal used to manually .remove() every [data-ssr-head] element from
+    // document.head in a useLayoutEffect, assuming the client's own
+    // portaled content would otherwise duplicate it. That assumption was
+    // wrong for React 19 specifically (its built-in Document Metadata
+    // support already dedupes/adopts <title>/<meta>/<link> during
+    // hydration, confirmed live in a real browser) and the manual removal
+    // was actively harmful: it detached a DOM node a live fiber still
+    // considered its own stateNode, crashing the next unmount trying to
+    // clean it up (real repro: `commitDeletionEffectsOnFiber` calling
+    // `.parentNode.removeChild` on a node whose parentNode was already
+    // null). happy-dom doesn't replicate React 19's real hydration-time
+    // resource adoption, so this can only assert the mechanical half of the
+    // fix — the cleanup effect is gone — not the crash itself.
     const stale = document.createElement("title");
     stale.textContent = "stale ssr title";
     stale.setAttribute("data-ssr-head", "true");
@@ -53,10 +66,7 @@ describe("Portal (client, happy-dom)", () => {
       </ElementProvider>,
     );
 
-    const titles = document.head.querySelectorAll("title");
-    expect(titles.length).toBe(1);
-    expect(titles[0]!.textContent).toBe("fresh title");
-    expect(document.head.querySelector("[data-ssr-head]")).toBeNull();
+    expect(document.head.querySelector("[data-ssr-head]")).not.toBeNull();
   });
 
   test("a custom named target: ElementPlace + Portal round trip", () => {

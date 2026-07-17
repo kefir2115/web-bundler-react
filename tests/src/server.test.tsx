@@ -149,6 +149,29 @@ describe("createServer routing", () => {
     expect(body).toContain("docs a/b/c");
   });
 
+  test("a plain dynamic route wins over a same-shaped catch-all route on the real server, regardless of declaration order", async () => {
+    // Reuses this file's own Product/Docs (real on-disk backing files
+    // required — see resolveEntryPaths' component.name -> file lookup) at
+    // an overlapping "/docs/..." shape: Product renders "product :id" via
+    // its own :id param, Docs renders "docs :rest" via its own catch-all
+    // param, so whichever one actually served the request is unambiguous
+    // from the body alone. Declared catch-all first — Hono itself resolves
+    // two of its own overlapping dynamic patterns by *registration* order,
+    // not specificity (confirmed directly), so this pins that createServer
+    // registers routes in tier order rather than raw declaration order.
+    const server = createServer({ "/docs/*rest": Docs, "/docs/:id": Product });
+    const res = await server.fetch(new Request("http://localhost/docs/42"));
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(body).toContain("product 42");
+    // Not "docs" generally — the generated script's slug legitimately
+    // contains "docs" (slugFromRoute("/docs/:id") -> "$docs-id") — just not
+    // Docs' own rendered output, which would appear as "docs 42" if the
+    // catch-all had wrongly won instead.
+    expect(body).not.toContain("docs 42");
+  });
+
   test("GET /docs (no trailing segment) 404s — the catch-all needs at least one segment", async () => {
     const server = testServer();
     const res = await server.fetch(new Request("http://localhost/docs"));

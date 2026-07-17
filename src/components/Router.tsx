@@ -190,28 +190,48 @@ export function matchPath(routePath: string, pathname: string): Record<string, s
   return params;
 }
 
+// Three precedence tiers, most-specific first: static routes, then plain
+// dynamic/optional routes (":id"), then catch-alls ("*rest") — a catch-all
+// is deliberately the most general kind of route (it exists to soak up
+// "everything else under this prefix"), so a more specific route of either
+// other kind should always win a path that happens to match both (e.g.
+// "/docs/:id" over "/docs/*rest"). Shared by matchRoute (below) and
+// server.tsx, which has to register routes with Hono in this same order —
+// confirmed live that Hono itself resolves two of its own overlapping
+// dynamic patterns by *registration* order, not specificity, so getting the
+// real server's precedence right means controlling that order ourselves,
+// the same way the static-vs-dynamic case already relied on before this.
+export function routeTier(routePath: string): 0 | 1 | 2 {
+  if (routePath.includes("*")) return 2;
+  if (isDynamicRoute(routePath)) return 1;
+  return 0;
+}
+
 // Client-side counterpart to Hono's own dynamic-segment routing (which the
 // server uses directly via app.get("/product/:id", ...)) — for a consumer
 // building their own client-side matching on top of collectRoutes(), there's
 // no Hono context in the browser, so this is the matcher over the same route
-// table. Static routes are checked before dynamic ones so an exact route
-// (e.g. "/product/new") always wins over a same-shaped dynamic route (e.g.
-// "/product/:id"), regardless of declaration order; if a path matches both,
-// that's almost certainly a routing mistake, so it's flagged loudly rather
-// than left to silently depend on which one happened to match first.
+// table. Checked in the same three tiers as routeTier, regardless of
+// declaration order. Any time a path matches two different tiers, that's
+// almost certainly a routing mistake, so it's flagged loudly rather than
+// left to silently depend on which one happened to match first.
 export function matchRoute(
   routes: Record<string, ComponentType>,
   pathname: string,
 ): { component: ComponentType; params: Record<string, string> } | null {
   const entries = Object.entries(routes);
-  const staticEntries = entries.filter(([routePath]) => !isDynamicRoute(routePath));
-  const dynamicEntries = entries.filter(([routePath]) => isDynamicRoute(routePath));
+  const staticEntries = entries.filter(([routePath]) => routeTier(routePath) === 0);
+  const plainDynamicEntries = entries.filter(([routePath]) => routeTier(routePath) === 1);
+  const catchAllEntries = entries.filter(([routePath]) => routeTier(routePath) === 2);
+
+  const findMatch = (candidates: [string, ComponentType][]) =>
+    candidates.find(([routePath]) => matchPath(routePath, pathname));
 
   for (const [routePath, component] of staticEntries) {
     const params = matchPath(routePath, pathname);
     if (!params) continue;
 
-    const shadowed = dynamicEntries.find(([dynamicPath]) => matchPath(dynamicPath, pathname));
+    const shadowed = findMatch(plainDynamicEntries) ?? findMatch(catchAllEntries);
     if (shadowed) {
       console.warn(
         `Route "${pathname}" matches both static route "${routePath}" and dynamic route "${shadowed[0]}" — ` +
@@ -222,7 +242,22 @@ export function matchRoute(
     return { component, params };
   }
 
-  for (const [routePath, component] of dynamicEntries) {
+  for (const [routePath, component] of plainDynamicEntries) {
+    const params = matchPath(routePath, pathname);
+    if (!params) continue;
+
+    const shadowed = findMatch(catchAllEntries);
+    if (shadowed) {
+      console.warn(
+        `Route "${pathname}" matches both dynamic route "${routePath}" and catch-all route "${shadowed[0]}" — ` +
+          `"${routePath}" wins, but this ambiguity should be resolved by renaming one of the routes.`,
+      );
+    }
+
+    return { component, params };
+  }
+
+  for (const [routePath, component] of catchAllEntries) {
     const params = matchPath(routePath, pathname);
     if (params) return { component, params };
   }

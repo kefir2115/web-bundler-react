@@ -7,12 +7,24 @@ import { SearchParamsProvider } from "@components/providers/SearchParamsProvider
 // Tracks the currently-mounted page so client-side navigation (@client/navigation)
 // can unmount it — cleaning up its effects and any portaled <head> content
 // (see ElementProvider.tsx's Portal) — before swapping in and hydrating the
-// next page. Unset on first load; every hydratePage call after that is a
-// navigation, and must dispose of whatever was here first.
-let currentRoot: Root | undefined;
+// next page. Deliberately a property on `window`, not a module-scope `let`:
+// each route's dev-mode script (src/build/routeEntries.ts's buildRouteScript)
+// is its own self-contained bundle with no shared chunk, so a plain
+// module-scope variable would give every navigated-to page its OWN, separate
+// copy — unmountCurrentPage() in the new page's bundle would then never see
+// the actually-mounted root from the previous bundle, leaving it live while
+// its DOM got replaced out from under it (a real crash, confirmed:
+// `removeChild` on a null parent once React tried to clean it up later).
+// `window` is the one thing genuinely shared across every one of these
+// separately-bundled scripts.
+declare global {
+  interface Window {
+    __reactSsrCurrentRoot?: Root;
+  }
+}
 
 function mountPage(rootEl: HTMLElement, Page: ComponentType, params: Record<string, string>) {
-  currentRoot?.unmount();
+  window.__reactSsrCurrentRoot?.unmount();
 
   function Root() {
     useEffect(() => {
@@ -34,7 +46,7 @@ function mountPage(rootEl: HTMLElement, Page: ComponentType, params: Record<stri
     );
   }
 
-  currentRoot = hydrateRoot(rootEl, <Root />);
+  window.__reactSsrCurrentRoot = hydrateRoot(rootEl, <Root />);
 }
 
 // Used by generated per-route entry files, which already know their own
@@ -53,6 +65,6 @@ export function hydratePage(Page: ComponentType, routePattern?: string) {
 // portaled into document.head) is torn down before the DOM it thinks it
 // owns is replaced out from under it.
 export function unmountCurrentPage(): void {
-  currentRoot?.unmount();
-  currentRoot = undefined;
+  window.__reactSsrCurrentRoot?.unmount();
+  window.__reactSsrCurrentRoot = undefined;
 }

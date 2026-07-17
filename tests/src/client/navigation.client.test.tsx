@@ -77,7 +77,35 @@ describe("navigate", () => {
     await navigate("/about", fakeDeps(html, async (specifier) => void importCalls.push(specifier)));
 
     expect(document.getElementById("root")?.innerHTML).toBe("new content");
-    expect(importCalls).toEqual(["http://localhost/static/about.abc123.js"]);
+    // Not an exact-URL match — see the cache-busting test below for why a
+    // query param is deliberately appended.
+    expect(importCalls).toHaveLength(1);
+    expect(importCalls[0]).toMatch(/^http:\/\/localhost\/static\/about\.abc123\.js\?/);
+  });
+
+  test("busts the browser's module cache by appending a unique query param on every navigate() call, even to the same URL", async () => {
+    // Content-hashed script URLs are stable per build, so revisiting a route
+    // already visited once this session resolves to the exact same
+    // import() specifier — which the browser's module cache would
+    // short-circuit without re-running the module's top-level code (i.e.
+    // hydratePage()/initClientNavigation() never fire again). Confirmed
+    // live in a real browser: navigating Home -> About -> Home left Home's
+    // freshly swapped-in markup completely un-hydrated the second time, so
+    // its own click handlers (e.g. a page-level counter) silently did
+    // nothing. This pins that every navigate() call, even to an identical
+    // path, produces a distinct import specifier.
+    document.body.innerHTML = '<div id="root">old</div>';
+    const html = '<div id="root">new</div><script type="module" src="/static/same.js"></script>';
+
+    const importCalls: string[] = [];
+    const importModule = async (specifier: string) => void importCalls.push(specifier);
+    await navigate("/same", fakeDeps(html, importModule));
+    await navigate("/same", fakeDeps(html, importModule));
+
+    expect(importCalls).toHaveLength(2);
+    expect(importCalls[0]).not.toBe(importCalls[1]);
+    expect(importCalls[0]).toMatch(/^http:\/\/localhost\/static\/same\.js\?/);
+    expect(importCalls[1]).toMatch(/^http:\/\/localhost\/static\/same\.js\?/);
   });
 
   test("unmounts the outgoing page before swapping the DOM", async () => {
@@ -89,6 +117,37 @@ describe("navigate", () => {
 
     expect(unmountSpy).toHaveBeenCalledTimes(1);
     unmountSpy.mockRestore();
+  });
+
+  test("an older in-flight navigate() call is superseded by a newer one, and never applies its own DOM mutation", async () => {
+    // Regression for the concurrency bug the __reactSsrNavToken guard fixes:
+    // with duplicate click listeners (the other bug fixed this session),
+    // one real click used to fire navigate() multiple times concurrently,
+    // and whichever fetch happened to resolve last would win regardless of
+    // which was actually the most recent click — racing DOM mutations
+    // against each other and crashing React's cleanup on the way out.
+    document.body.innerHTML = '<div id="root">old</div>';
+    let resolveFirstFetch!: (res: Response) => void;
+    const firstFetch = new Promise<Response>((resolve) => {
+      resolveFirstFetch = resolve;
+    });
+    const firstDeps = { fetchImpl: async () => firstFetch, importModule: async () => undefined };
+    const secondHtml = '<div id="root">second</div><script type="module" src="/static/second.js"></script>';
+
+    const firstNavigate = navigate("/first", firstDeps);
+    const secondNavigate = navigate("/second", fakeDeps(secondHtml));
+    await secondNavigate;
+
+    expect(document.getElementById("root")?.innerHTML).toBe("second");
+
+    // The first call's fetch only resolves now, well after the second
+    // navigation already completed — it must not clobber "second" on its
+    // way through.
+    const firstHtml = '<div id="root">first</div><script type="module" src="/static/first.js"></script>';
+    resolveFirstFetch(new Response(firstHtml, { status: 200 }));
+    await firstNavigate;
+
+    expect(document.getElementById("root")?.innerHTML).toBe("second");
   });
 
   test("falls back to a real navigation when the response isn't ok", async () => {
@@ -169,5 +228,26 @@ describe("initClientNavigation", () => {
     link.dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  test("calling initClientNavigation again (simulating a second per-route bundle re-running its own top-level call) does not attach a second listener", () => {
+    // Each route's dev-mode script is its own self-contained bundle, so a
+    // plain module-scope `let installed` would reset to false in every
+    // freshly-imported page's copy of this module — every client-side
+    // navigation would then stack a duplicate click/popstate listener on
+    // top of the last (confirmed live: after a few navigations, one real
+    // click fired the handler N times concurrently, racing multiple
+    // navigate() calls against the same #root). Resetting the window flag
+    // here simulates that "fresh bundle" state to pin the guard actually
+    // works, rather than only ever observing the already-installed case.
+    (window as unknown as { __reactSsrNavInstalled?: boolean }).__reactSsrNavInstalled = false;
+    const addEventListenerSpy = spyOn(document, "addEventListener");
+
+    initClientNavigation();
+    initClientNavigation();
+
+    const clickCalls = addEventListenerSpy.mock.calls.filter(([type]) => type === "click");
+    expect(clickCalls.length).toBe(1);
+    addEventListenerSpy.mockRestore();
   });
 });

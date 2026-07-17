@@ -14,7 +14,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "bun test --coverage --path-ignore-patterns '**/*.client.test.tsx' && bun test --coverage --preload ./tests/dom-preload.ts client.test",
-    "prepare": "husky"
+    "prepare": "husky",
+    "cleanup": "bun run scripts/cleanup.ts"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^20.10.6",

@@ -5,19 +5,11 @@ import {
   isValidElement,
   useCallback,
   useContext,
-  useEffect,
-  useLayoutEffect,
   useState,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { renderToStaticMarkup } from "react-dom/server";
-
-// useLayoutEffect warns when it runs during server rendering (it can't —
-// there's no DOM). This component tree renders on both sides, so fall back
-// to useEffect (a no-op there) on the server.
-const useIsomorphicLayoutEffect =
-  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 interface Registry {
   targets: Record<string, HTMLElement | null>;
@@ -25,6 +17,22 @@ interface Registry {
   setHeadContent: (node: ReactNode) => void;
 }
 
+// Only used to tag SSR-authored head markup for diagnostic/debugging
+// purposes (e.g. distinguishing it from client-rendered markup in devtools).
+// It's NOT used to clean anything up on the client anymore: Portal used to
+// manually `.remove()` every `[data-ssr-head]` element from document.head in
+// a useLayoutEffect, on the assumption that the client's own portaled
+// <title>/<meta>/<link> would otherwise duplicate it. That assumption was
+// wrong for React 19 specifically — its built-in Document Metadata support
+// already treats <title>/<meta>/<link> as deduped "resources" and adopts the
+// existing SSR-rendered element in place during hydration (confirmed
+// directly: hydrating over a marked SSR title left it in place, attribute
+// and all, with no duplicate). The manual removal was actively harmful: it
+// detached a DOM node that a live fiber still considered its own stateNode,
+// so the FIRST client-side navigation afterward crashed trying to clean that
+// fiber up (`commitDeletionEffectsOnFiber` calling `.parentNode.removeChild`
+// on a node whose parentNode was already null) — reproduced end-to-end in a
+// real headless browser, fixed by deleting the cleanup effect entirely.
 const SSR_HEAD_MARKER = "data-ssr-head";
 
 // SSR can't stream <head> and then patch it once <Head> renders deep inside
@@ -119,16 +127,6 @@ export function Portal({
 }) {
   const registry = useContext(Context);
   const isServer = typeof document === "undefined";
-
-  useIsomorphicLayoutEffect(() => {
-    if (name !== "head") return;
-    // Drop the markup renderHeadForSSR baked into the initial HTML now that
-    // the portal below is about to render the same content into document.head.
-    // Runs before paint (useLayoutEffect), so the duplicate is never visible.
-    document.head
-      .querySelectorAll(`[${SSR_HEAD_MARKER}]`)
-      .forEach((el) => el.remove());
-  }, [name]);
 
   if (name === "head" && isServer) {
     registry?.setHeadContent(children);

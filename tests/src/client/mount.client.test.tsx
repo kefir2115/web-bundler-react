@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { hydratePage } from "@client/mount";
+import { hydratePage, unmountCurrentPage } from "@client/mount";
 import { RouteParamsProvider, useParams } from "@components/providers/RouteParamsProvider";
 
 // DOM is registered process-wide via --preload for this invocation (see
@@ -73,5 +73,26 @@ describe("hydratePage (with DOM)", () => {
     await Bun.sleep(20);
 
     expect(document.getElementById("root")?.querySelector('[data-testid="product"]')?.textContent).toBe("42");
+  });
+
+  test("the mounted root is tracked on window, not a module-private variable — so unmountCurrentPage can find it even from a separately-bundled dev script", async () => {
+    // Each route's dev-mode script (src/build/routeEntries.ts's
+    // buildRouteScript) is its own self-contained bundle, so a plain
+    // module-scope `let currentRoot` would give every navigated-to page's
+    // copy of this module its OWN, separate variable — unmountCurrentPage()
+    // called from that fresh copy would never see the root actually mounted
+    // by a different copy. Asserting the root lives on `window` (a real
+    // global, shared across every one of those separate bundles) is what
+    // pins the fix rather than just re-testing "unmount works".
+    seedSsrMarkup(About);
+    act(() => hydratePage(About));
+    await Bun.sleep(20);
+
+    expect((window as unknown as { __reactSsrCurrentRoot?: unknown }).__reactSsrCurrentRoot).toBeDefined();
+
+    act(() => unmountCurrentPage());
+
+    expect((window as unknown as { __reactSsrCurrentRoot?: unknown }).__reactSsrCurrentRoot).toBeUndefined();
+    expect(document.getElementById("root")?.querySelector('[data-testid="about"]')).toBeNull();
   });
 });

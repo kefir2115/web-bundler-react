@@ -6,6 +6,7 @@ import {
   matchPath,
   matchRoute,
   isDynamicRoute,
+  routeTier,
   toHonoPattern,
   validateRoutePattern,
 } from "@components/Router";
@@ -369,5 +370,56 @@ describe("matchRoute", () => {
       component: Posts,
       params: { year: "2024", month: "06" },
     });
+  });
+
+  test("a plain dynamic route wins over a same-shaped catch-all route regardless of declaration order", () => {
+    function Docs() {
+      return null;
+    }
+    const catchAllFirst = { "/docs/*rest": Docs, "/docs/:id": Product };
+    const dynamicFirst = { "/docs/:id": Product, "/docs/*rest": Docs };
+
+    expect(matchRoute(catchAllFirst, "/docs/42")).toEqual({ component: Product, params: { id: "42" } });
+    expect(matchRoute(dynamicFirst, "/docs/42")).toEqual({ component: Product, params: { id: "42" } });
+  });
+
+  test("warns when a path matches both a plain dynamic route and a catch-all route", () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => undefined);
+    function Docs() {
+      return null;
+    }
+    const routes = { "/docs/*rest": Docs, "/docs/:id": Product };
+
+    matchRoute(routes, "/docs/42");
+
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0]![0]).toContain("/docs/:id");
+    expect(warnSpy.mock.calls[0]![0]).toContain("/docs/*rest");
+    warnSpy.mockRestore();
+  });
+
+  test("a catch-all still matches when nothing more specific does", () => {
+    function Docs() {
+      return null;
+    }
+    const routes = { "/docs/:id": Product, "/docs/*rest": Docs };
+    expect(matchRoute(routes, "/docs/a/b/c")).toEqual({ component: Docs, params: { rest: "a/b/c" } });
+  });
+});
+
+describe("routeTier", () => {
+  test("static routes are tier 0", () => {
+    expect(routeTier("/about")).toBe(0);
+    expect(routeTier("/")).toBe(0);
+  });
+
+  test("plain dynamic/optional routes are tier 1", () => {
+    expect(routeTier("/product/:id")).toBe(1);
+    expect(routeTier("/posts/:year/:month?")).toBe(1);
+  });
+
+  test("catch-all routes are tier 2, even combined with other dynamic segments", () => {
+    expect(routeTier("/docs/*rest")).toBe(2);
+    expect(routeTier("/a/:b?/*rest")).toBe(2);
   });
 });
