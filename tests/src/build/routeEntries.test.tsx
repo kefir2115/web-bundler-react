@@ -3,6 +3,11 @@ import { slugFromRoute, buildRouteScript } from "@build/routeEntries";
 import { Home } from "../../../app-src/pages/Home";
 import { About } from "../../../app-src/pages/About";
 import { SiteLayout } from "../../../app-src/layouts/SiteLayout";
+import type { ComponentType } from "react";
+
+function anonymousComponent(): ComponentType {
+  return () => null;
+}
 
 describe("slugFromRoute", () => {
   test("root path maps to index", () => {
@@ -74,5 +79,21 @@ describe("buildRouteScript", () => {
     await expect(
       buildRouteScript({ "/about": About }, "/about", { "/about": GhostLayout }),
     ).rejects.toThrow(/GhostLayout/);
+  }, 10000);
+
+  test("throws loudly for an anonymous route component instead of a confusing lookup failure", async () => {
+    // Returned from a function rather than assigned directly, so JS's own
+    // name-inference (`const Anon = () => ...` would still get "Anon" from
+    // the assignment) never kicks in — genuinely anonymous, the same shape
+    // as an inline `component={() => ...}`.
+    const Anon = anonymousComponent();
+    await expect(buildRouteScript({ "/": Anon }, "/")).rejects.toThrow(/anonymous component/);
+  }, 10000);
+
+  test("throws loudly for an anonymous layout component", async () => {
+    const AnonLayout = anonymousComponent();
+    await expect(
+      buildRouteScript({ "/about": About }, "/about", { "/about": AnonLayout }),
+    ).rejects.toThrow(/anonymous component/);
   }, 10000);
 });

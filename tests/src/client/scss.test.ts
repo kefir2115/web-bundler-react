@@ -48,16 +48,46 @@ describe("ScssBundler", () => {
     expect(css).toContain("color: blue");
   });
 
-  test("variable/mixin files are loaded before other files (sorted first)", () => {
-    // Files are concatenated into one flat sass source in file order (no
-    // @use — that's a file-based import, incompatible with concatenation),
-    // so a plain global $variable defined in _vars.scss only resolves in
-    // z-page.scss if _vars.scss is sorted ahead of it.
+  test("variable/mixin-named entry files are loaded before other entry files (sorted first)", () => {
+    // Entry files (no leading "_") are concatenated into one flat sass
+    // source in file order (no @use between them — that's a file-based
+    // import, incompatible with concatenation), so a plain global $variable
+    // defined in variables.scss only resolves in z-page.scss if
+    // variables.scss is sorted ahead of it.
     writeScss("z-page.scss", ".thing { color: $brand; }");
-    writeScss("_vars.scss", "$brand: #123456;");
+    writeScss("variables.scss", "$brand: #123456;");
     const bundler = new ScssBundler(tmpDir);
     const css = bundler.getCSSBundle();
     expect(css).toContain("#123456");
+  });
+
+  test("a reset-named entry file sorts before other entries, so a later entry can override it", () => {
+    // Regression test: a CSS reset only works as a base layer — later rules
+    // have to win the cascade over its `unset`s. Alphabetical order alone
+    // would put "app.scss" before "reset.scss" here, which would silently
+    // let the reset's `background: unset` beat an app file's own
+    // `background-color`, the opposite of what a reset is for.
+    writeScss("app.scss", "#root { background-color: aquamarine; }");
+    writeScss("reset.scss", "#root { background: unset; }");
+    const bundler = new ScssBundler(tmpDir);
+    const css = bundler.getCSSBundle();
+
+    const resetIndex = css.indexOf("background: unset");
+    const appIndex = css.indexOf("background-color: aquamarine");
+    expect(resetIndex).toBeGreaterThanOrEqual(0);
+    expect(appIndex).toBeGreaterThan(resetIndex);
+  });
+
+  test("partials (leading _) are not dumped raw into the bundle unless @use'd", () => {
+    // Only entry files are bare-concatenated (see the loadPaths/@use test
+    // below for the real way to reach a partial) — a partial sitting on
+    // disk unused shouldn't leak its content into every page's CSS.
+    writeScss("_unused.scss", ".should-not-appear { color: pink; }");
+    writeScss("a.scss", "body { color: red; }");
+    const bundler = new ScssBundler(tmpDir);
+    const css = bundler.getCSSBundle();
+    expect(css).not.toContain("should-not-appear");
+    expect(css).toContain("color: red");
   });
 
   test("files matching the exclude pattern are skipped", () => {
@@ -109,6 +139,19 @@ describe("ScssBundler", () => {
     expect(updated).toContain("color: blue");
     expect(updated).not.toContain("color: red");
   }, 5000);
+
+  test("@use resolves a partial by name against scss.include (real Sass modules, not just concat order)", () => {
+    // "_colors.scss" (the underscore prefix marks it a partial in Sass's own
+    // convention) is resolvable via `@use "colors"` — Dart Sass drops the
+    // leading "_" and extension when matching a load-path search. Unlike the
+    // sort-order/global-concat trick above, this doesn't depend on which
+    // file happens to come first.
+    writeScss("_colors.scss", "$brand: #abcdef;");
+    writeScss("page.scss", '@use "colors" as *;\n.thing { color: $brand; }');
+    const bundler = new ScssBundler(tmpDir);
+    const css = bundler.getCSSBundle();
+    expect(css).toContain("#abcdef");
+  });
 
   test("two independent instances don't share cached state", () => {
     writeScss("a.scss", "body { color: red; }");

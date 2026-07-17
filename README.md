@@ -38,6 +38,7 @@ src/                    # the framework itself
     Router.tsx            # <Router>/<Route>, collectRoutes(), route matching
     Head.tsx              # <Head> — per-page <title>/<meta>/<link>
     Link.tsx               # <Link> — client-side-navigation-enabled <a>
+    ErrorBoundary.tsx      # <ErrorBoundary> — client-side error recovery
     providers/ElementProvider.tsx  # Head/Portal machinery
     providers/RouteParamsProvider.tsx  # useParams()
     providers/SearchParamsProvider.tsx  # useSearchParams()
@@ -51,6 +52,7 @@ src/                    # the framework itself
     values.ts                 # loaded config, computed paths
   utils/
     config-loader.ts          # resolves + validates app.config.ts
+    publicPath.ts               # build.publicPath URL prefixing
     watcher.ts                  # dev file watcher (triggers HMR)
     webSocket.ts                  # HMR websocket handlers
 tests/                  # mirrors src/ and app-src/ — see "Testing" below
@@ -80,6 +82,25 @@ export default router;
 framework walks (`collectRoutes()`) to build a `path -> component` table.
 Plain `<a href>` still works everywhere (full page reload); use `<Link>`
 (below) for a client-side transition instead.
+
+### How a route's component maps to a file
+
+There's no `pages/` naming convention to follow — a route's `component`
+(and `layout`, if it has one) is matched to its real file on disk purely by
+**export name**: `resolveEntryPaths` (`src/build/routeEntries.ts`) scans
+every `.tsx` file under your app dir and looks up `Component.name` against
+what each file exports. Two things that convention can't handle are caught
+loudly, at build/dev-request time, rather than silently doing the wrong
+thing or failing with a confusing lookup error:
+
+- **Two files exporting the same name** — ambiguous, since the lookup has
+  no other way to tell them apart. Throws immediately, naming both files:
+  rename one.
+- **An anonymous component** — `component={() => <div />}` inline, an
+  unnamed `React.memo`/`forwardRef` wrap, anything with no
+  `Component.name` — has nothing to look up. Throws telling you to give it
+  a real name (`export function MyPage() { ... }` or
+  `export const MyPage = () => ...`).
 
 ### Dynamic segments
 
@@ -268,6 +289,57 @@ export function About() {
 `<head>`, then handed off to a client-side portal on hydration — no
 flash/duplicate tags.
 
+## Error handling
+
+`@components/ErrorBoundary` is a small, framework-provided React error
+boundary (a class component — there's no hooks equivalent for this,
+`getDerivedStateFromError`/`componentDidCatch` are class-only) so app code
+never has to write its own:
+
+```tsx
+import { ErrorBoundary } from "@components/ErrorBoundary";
+
+<ErrorBoundary
+  fallback={(error) => <p role="alert">Something went wrong: {error.message}</p>}
+  onError={(error) => console.error(error)}
+>
+  <PageThatMightThrow />
+</ErrorBoundary>;
+```
+
+`fallback` can be a plain node or a function that receives the caught
+`Error`. `onError` is for reporting (logging, error tracking) — the
+fallback UI doesn't need to know about it. See
+`app-src/layouts/SiteLayout.tsx` for a working example: it wraps just
+`children` (the page), not the nav/footer chrome around it, so a page
+crash doesn't take the whole layout down with it.
+
+**Client-side only, currently.** A throw after hydration (a click handler,
+an effect, a re-render) is caught normally. A throw *during SSR* is **not**
+caught by any error boundary right now — confirmed directly: under Bun,
+`react-dom/server` resolves to react-dom's own `"bun"` export condition
+(`react-dom-server.bun.development.js`), and that build never invokes
+`getDerivedStateFromError`/`componentDidCatch` while rendering — a
+throwing descendant rejects the whole render regardless of a boundary
+above it. That's a gap in Bun's bundled build, not this framework (the
+standard Node/edge-light `react-dom/server` builds do support it). Until
+Bun's build catches up, an SSR-time throw is instead handled one level up:
+`server.tsx` wraps its own `renderToReadableStream` calls in a try/catch
+and returns a real `500` instead of a half-rendered page or a raw stack
+trace. `ErrorBoundary` can't prevent that 500, only soften what happens
+after hydration.
+
+## Streaming & Suspense
+
+SSR streams via React's own `renderToReadableStream` (Fizz) — `Suspense`
+boundaries inside a page work out of the box, no framework wiring needed:
+content outside any `<Suspense>` streams as the initial response "shell",
+and each boundary's real content streams in and replaces its fallback as
+it resolves, same as any other `renderToReadableStream`/
+`renderToPipeableStream` app. `server.tsx` awaits only the *shell* (not
+`.allReady`), so a slow, suspended section doesn't block the rest of the
+page from being sent.
+
 ## Configuration
 
 `app.config.ts` (at your project root) is validated against a zod schema
@@ -293,10 +365,28 @@ export default {
 ```
 
 Other available keys (all optional, all have defaults): `build.minify`,
-`build.staticFiles`, `build.compression`, `build.caching`, `scss.exclude`,
-`dev.hmr.enabled`, `dev.hmr.debounceMs`, `dev.watcher.ignore`. A missing
-`app.config.ts` falls back to framework defaults rather than crashing; an
-invalid one throws a clear per-field error at boot.
+`build.staticFiles`, `build.compression`, `build.caching`,
+`build.publicPath`, `scss.exclude`, `dev.hmr.enabled`, `dev.hmr.debounceMs`,
+`dev.watcher.ignore`. A missing `app.config.ts` falls back to framework
+defaults rather than crashing; an invalid one throws a clear per-field
+error at boot.
+
+### Serving assets from a CDN (`build.publicPath`)
+
+`build.publicPath` (default `""`, meaning today's root-relative URLs) is
+prefixed onto every `<script src>`/`<link href>` this framework emits for
+`/static/*` — set it to a CDN origin to serve the built JS/CSS from there
+instead of the app's own server:
+
+```ts
+export default {
+  build: { publicPath: "https://cdn.example.com" },
+} as Config;
+```
+
+Mutually exclusive with `build.staticFiles`' `file://`-relative rewriting
+(an absolute CDN origin makes root-relative-vs-relative moot) — set at
+most one of the two.
 
 `app.config.ts` is resolved relative to `process.cwd()`, not to this
 package's own location — this framework is meant to be usable as a
@@ -329,11 +419,34 @@ script-scoped instead.
 
 ## SCSS
 
-`.scss` files anywhere under `scss.include` are bundled (string
-concatenation, so `@use`/`@forward` module syntax isn't supported — use
-plain global variables/mixins) and served at `/static/styles.css`, both in
-dev (recompiled on change, pushed over the HMR websocket) and in the
-static build.
+`.scss` files anywhere under `scss.include` are bundled and served at
+`/static/styles.css`, both in dev (recompiled on change, pushed over the
+HMR websocket) and in the static build. Two ways to share styles across
+files, and they compose:
+
+- **Entry files** (any `.scss` file without a leading `_`) are
+  concatenated into one flat source and compiled together — a plain,
+  un-`@use`'d `$variable`/`@mixin` defined in one entry is visible to every
+  other entry, in file order (a file named `variables.scss`/`mixins.scss`
+  sorts first, so it's defined before anything that uses it). This is the
+  original, zero-ceremony model — fine for a small app's shared
+  variables/mixins.
+- **Partials** (`_name.scss`, Sass's own "not meant to stand alone"
+  convention) are *not* dumped into that flat source — they're resolved
+  properly, via real Sass modules, when an entry file writes
+  `@use "name"` or `@forward "name"`, matched against `scss.include`'s
+  directories the same way Dart Sass resolves any load-path module. Use
+  this when you want an isolated module scope (no risk of a same-named
+  `$variable` colliding with one from an unrelated file) instead of
+  relying on load order.
+
+Mixing the two for the *same* file doesn't work — a partial that's both
+bare-concatenated (impossible, partials are never concatenated) and
+`@use`'d would double-define its members either way, which is exactly the
+"this module and the new module both define ..." error Dart Sass throws
+if you try. A relative `@use "./foo"` still won't resolve (the
+concatenated blob has no file URL for `./` to be relative to); name it
+bare (`@use "foo"`) and let `scss.include` find it.
 
 ## Production build
 

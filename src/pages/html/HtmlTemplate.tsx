@@ -1,8 +1,9 @@
-import { isDev } from "@constants/values";
+import { config, isDev } from "@constants/values";
 import {
   ElementProvider,
   renderHeadForSSR,
 } from "@components/providers/ElementProvider";
+import { withPublicPath } from "@utils/publicPath";
 import fs from "fs";
 import type { ReactNode } from "react";
 
@@ -31,7 +32,7 @@ export function HtmlTemplate({
       <ElementProvider>
         <head>
           {headContent}
-          <link rel="stylesheet" href="/static/styles.css" />
+          <link rel="stylesheet" href={withPublicPath(config.build.publicPath, "/static/styles.css")} />
           {devScript && (
             <script
               dangerouslySetInnerHTML={{
@@ -44,7 +45,7 @@ export function HtmlTemplate({
           <div id="root">{page}</div>
 
           <script
-            src={script.src}
+            src={withPublicPath(config.build.publicPath, script.src)}
             type={script.module ? "module" : undefined}
             defer
           ></script>

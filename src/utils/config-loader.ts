@@ -11,6 +11,7 @@ const defaultConfig: Config = {
     minify: true,
     compression: true,
     caching: true,
+    publicPath: "",
   },
   dev: {
     hmr: {

@@ -66,7 +66,24 @@ function exportNameMap(appDir: string): Map<string, string> {
   const byExportName = new Map<string, string>();
   for (const file of candidateFiles) {
     const { exports } = new Bun.Transpiler({ loader: "tsx" }).scan(fs.readFileSync(file, "utf8"));
-    for (const name of exports) byExportName.set(name, file);
+    for (const name of exports) {
+      // Route/layout resolution below looks a component up by this name
+      // alone (Component.name has no notion of which file it came from), so
+      // two files exporting the same name is not a "last one wins" — it's
+      // ambiguous which file a route actually meant. Failing loudly here, at
+      // the first scan, points at both files directly instead of silently
+      // picking whichever the glob happened to visit last and leaving a
+      // route mysteriously wired to the wrong component.
+      const existing = byExportName.get(name);
+      if (existing && existing !== file) {
+        throw new Error(
+          `Both "${existing}" and "${file}" export a component named "${name}" — route/layout resolution ` +
+            `looks components up by their function name alone, so this name has to be unique across ${appDir}. ` +
+            `Rename one of them.`,
+        );
+      }
+      byExportName.set(name, file);
+    }
   }
 
   exportMapCache = byExportName;
@@ -90,8 +107,29 @@ function resolveEntryPaths(
   const appDir = path.dirname(appEntry);
   const byExportName = exportNameMap(appDir);
 
+  const requireNamed = (Component: ComponentType, role: string, routePath: string) => {
+    // Anonymous components (`export default () => ...`, an un-named
+    // React.memo/forwardRef wrapper, a component built by a factory
+    // function) have Component.name === "" — resolution below has nothing
+    // to look up in that case. Catching it here gives a direct "name your
+    // component" error instead of the misleading `No file ... exports a
+    // component named ""` that byExportName.get("") would otherwise produce
+    // (some export in the app dir may coincidentally be named "" too, e.g.
+    // via `export const [x] = [...]`, making that failure mode even more
+    // confusing).
+    if (!Component.name) {
+      throw new Error(
+        `The ${role} for route "${routePath}" is an anonymous component (no function/const name) — route ` +
+          `resolution matches components to files by their function name, so give it one: ` +
+          `\`export function MyComponent() { ... }\` or \`export const MyComponent = () => ...\`, not an inline ` +
+          `anonymous arrow/function expression.`,
+      );
+    }
+  };
+
   return Object.fromEntries(
     Object.entries(routes).map(([routePath, Component]) => {
+      requireNamed(Component, "component", routePath);
       const file = byExportName.get(Component.name);
       if (!file) {
         throw new Error(
@@ -102,6 +140,7 @@ function resolveEntryPaths(
       const Layout = layouts[routePath];
       if (!Layout) return [routePath, { file, exportName: Component.name }];
 
+      requireNamed(Layout, "layout", routePath);
       const layoutFile = byExportName.get(Layout.name);
       if (!layoutFile) {
         throw new Error(

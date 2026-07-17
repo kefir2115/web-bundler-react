@@ -113,6 +113,16 @@ export function createServer(
         <Page />
       );
 
+      // renderToReadableStream's returned promise resolves once the "shell"
+      // (everything outside a Suspense boundary) is ready, and rejects if
+      // the shell itself throws — a component error above/outside any
+      // Suspense boundary, not caught by a React error boundary, would
+      // otherwise reject here, propagate out of this handler, and hit Hono's
+      // own default error handling (a bare stack trace, generic 500). Caught
+      // explicitly instead so the response is at least a real, on-brand 500
+      // — page-content errors deep enough to be caught by a React error
+      // boundary (see app-src/components/ErrorBoundary.tsx) render fine
+      // without ever reaching this catch, same as a normal request.
       const stream = await renderToReadableStream(
         <HtmlTemplate
           page={
@@ -122,7 +132,13 @@ export function createServer(
           }
           script={{ src: `/${scriptPath}`, module: true }}
         />,
-      );
+        { onError: (error) => console.error(`[SSR] "${routePath}" failed to render:`, error) },
+      ).catch((error) => {
+        console.error(`[SSR] "${routePath}" shell failed to render:`, error);
+        return null;
+      });
+
+      if (!stream) return c.text("Internal Server Error", 500);
 
       return c.body(stream, 200, {
         "Content-Type": "text/html",
@@ -156,7 +172,13 @@ export function createServer(
           page={<SearchParamsProvider search={new URL(c.req.url).search}>{page}</SearchParamsProvider>}
           script={{ src: `/${scriptPath}`, module: true }}
         />,
-      );
+        { onError: (error) => console.error(`[SSR] notFound route "${notFoundPath}" failed to render:`, error) },
+      ).catch((error) => {
+        console.error(`[SSR] notFound route "${notFoundPath}" shell failed to render:`, error);
+        return null;
+      });
+
+      if (!stream) return c.text("Internal Server Error", 500);
 
       return c.body(stream, 404, {
         "Content-Type": "text/html",
