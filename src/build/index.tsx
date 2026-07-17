@@ -7,6 +7,7 @@ import chalk from "chalk";
 import type { ComponentType } from "react";
 import { buildPath, config } from "@constants/values";
 import { buildRouteScripts } from "./routeEntries";
+import { isDynamicRoute, type LayoutComponent } from "@components/Router";
 
 interface Item {
   name: string;
@@ -22,9 +23,17 @@ export function routeToFile(routePath: string): string {
   return routePath === "/" ? "index.html" : `${routePath.replace(/^\//, "")}.html`;
 }
 
-function buildHTML(Page: ComponentType, script: string): () => Promise<string> {
-  return async () =>
-    renderToString(<HtmlTemplate page={<Page />} script={{ src: `/${script}`, module: true }} />);
+function buildHTML(Page: ComponentType, script: string, Layout?: LayoutComponent): () => Promise<string> {
+  return async () => {
+    const page = Layout ? (
+      <Layout>
+        <Page />
+      </Layout>
+    ) : (
+      <Page />
+    );
+    return renderToString(<HtmlTemplate page={page} script={{ src: `/${script}`, module: true }} />);
+  };
 }
 
 export function minifyHtml(content: string): string {
@@ -76,23 +85,28 @@ function copyAssets() {
 }
 
 // A static build writes one HTML file per route, so a dynamic route (e.g.
-// "/product/:id") has no single param value to prerender — there's no
-// server left afterward to resolve ":id" per-request. Those routes still
-// work under `bun run dev`/a deployed server.tsx; they're just not part of
-// the static dist/ output.
+// "/product/:id") or catch-all (e.g. "/docs/*rest") has no single param
+// value/segment set to prerender — there's no server left afterward to
+// resolve ":id" or "*rest" per-request. Those routes still work under
+// `bun run dev`/a deployed server.tsx; they're just not part of the static
+// dist/ output.
 function splitStaticRoutes(routes: Record<string, ComponentType>) {
   const staticRoutes: Record<string, ComponentType> = {};
   const skipped: string[] = [];
 
   for (const [routePath, Page] of Object.entries(routes)) {
-    if (routePath.includes(":")) skipped.push(routePath);
+    if (isDynamicRoute(routePath)) skipped.push(routePath);
     else staticRoutes[routePath] = Page;
   }
 
   return { staticRoutes, skipped };
 }
 
-export async function build(routes: Record<string, ComponentType>) {
+export async function build(
+  routes: Record<string, ComponentType>,
+  notFoundPath?: string,
+  layouts: Record<string, LayoutComponent> = {},
+) {
   const { staticRoutes, skipped } = splitStaticRoutes(routes);
   if (skipped.length) {
     console.log(
@@ -114,7 +128,7 @@ export async function build(routes: Record<string, ComponentType>) {
   copyAssets();
 
   const jsStart = Date.now();
-  const scriptByRoute = await buildRouteScripts(staticRoutes);
+  const scriptByRoute = await buildRouteScripts(staticRoutes, layouts);
   console.log(
     chalk.italic(`${chalk.hex("#F7DF1E")("JS")} bundled in ${Date.now() - jsStart}ms`),
   );
@@ -122,12 +136,26 @@ export async function build(routes: Record<string, ComponentType>) {
   const items: Item[] = [
     ...Object.entries(staticRoutes).map(([routePath, Page]) => ({
       name: chalk.hex("#E34C26")(`HTML ${routePath}`),
-      build: buildHTML(Page, scriptByRoute[routePath]!),
+      build: buildHTML(Page, scriptByRoute[routePath]!, layouts[routePath]),
       file: routeToFile(routePath),
       modifier: modifierHtml,
     })),
     cssItem,
   ];
+
+  // Static hosts (GitHub Pages, Netlify, S3, ...) look specifically for
+  // 404.html — write the notFound route's page there too, on top of its own
+  // named file, so a static export gets a real 404 page for free. Skipped
+  // if the route's own file already is 404.html, or if it was dropped above
+  // for being dynamic (no fixed content to prerender at all).
+  if (notFoundPath && staticRoutes[notFoundPath] && routeToFile(notFoundPath) !== "404.html") {
+    items.push({
+      name: chalk.hex("#E34C26")("HTML 404 (not found)"),
+      build: buildHTML(staticRoutes[notFoundPath], scriptByRoute[notFoundPath]!, layouts[notFoundPath]),
+      file: "404.html",
+      modifier: modifierHtml,
+    });
+  }
 
   for (const item of items) {
     const start = Date.now();

@@ -1,4 +1,5 @@
 import { Head } from "@components/Head";
+import { Link } from "@components/Link";
 import { useParams } from "@components/providers/RouteParamsProvider";
 
 export function Product() {
@@ -11,7 +12,7 @@ export function Product() {
       </Head>
       <span>{`Viewing product #${id}`}</span>
       <div>
-        <a href="/">Home</a>
+        <Link to="/">Home</Link>
       </div>
     </div>
   );

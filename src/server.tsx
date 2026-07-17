@@ -5,6 +5,8 @@ import type { ComponentType } from "react";
 import { buildRouteScript, slugFromRoute } from "@build/routeEntries";
 import { HtmlTemplate } from "@pages/html/HtmlTemplate";
 import { RouteParamsProvider } from "@components/providers/RouteParamsProvider";
+import { SearchParamsProvider } from "@components/providers/SearchParamsProvider";
+import { toHonoPattern, type LayoutComponent } from "@components/Router";
 import { ScssBundler } from "@client/scss";
 import { FileWatcher } from "@utils/watcher";
 import { serveStatic, websocket } from "hono/bun";
@@ -33,7 +35,11 @@ const cachingIfEnabled: MiddlewareHandler = async (c, next) => {
 
 const assetMiddleware = [compressIfEnabled, cachingIfEnabled] as const;
 
-export function createServer(routes: Record<string, ComponentType>) {
+export function createServer(
+  routes: Record<string, ComponentType>,
+  notFoundPath?: string,
+  layouts: Record<string, LayoutComponent> = {},
+) {
   const app = new Hono();
   const scss = new ScssBundler();
   const watcher = new FileWatcher(process.cwd());
@@ -75,7 +81,7 @@ export function createServer(routes: Record<string, ComponentType>) {
     const routePath = routeBySlug.get(filename.split(".")[0]!);
     if (!routePath) return c.notFound();
 
-    const artifact = await buildRouteScript(routes, routePath);
+    const artifact = await buildRouteScript(routes, routePath, layouts);
     return c.text(await artifact.text(), 200, {
       "Content-Type": "application/javascript",
     });
@@ -84,16 +90,26 @@ export function createServer(routes: Record<string, ComponentType>) {
   if (config.dev.hmr.enabled) app.get("/ws", getWebSocket(watcher));
 
   for (const [routePath, Page] of Object.entries(routes)) {
-    app.get(routePath, ...assetMiddleware, async (c) => {
-      const artifact = await buildRouteScript(routes, routePath);
+    const Layout = layouts[routePath];
+
+    app.get(toHonoPattern(routePath), ...assetMiddleware, async (c) => {
+      const artifact = await buildRouteScript(routes, routePath, layouts);
       const scriptPath = artifact.path.replace(/^\.\//, "");
       scriptCache.set(path.basename(scriptPath), artifact);
+
+      const page = Layout ? (
+        <Layout>
+          <Page />
+        </Layout>
+      ) : (
+        <Page />
+      );
 
       const stream = await renderToReadableStream(
         <HtmlTemplate
           page={
             <RouteParamsProvider params={c.req.param()}>
-              <Page />
+              <SearchParamsProvider search={new URL(c.req.url).search}>{page}</SearchParamsProvider>
             </RouteParamsProvider>
           }
           script={{ src: `/${scriptPath}`, module: true }}
@@ -107,6 +123,38 @@ export function createServer(routes: Record<string, ComponentType>) {
   }
 
   app.get("/*", ...assetMiddleware, serveStatic({ root: config.build.assetsDir }));
+
+  // Fires when nothing above matched — no declared route, no static asset.
+  // Renders the same page + script as a direct visit to notFoundPath would
+  // (reusing buildRouteScript's own build/cache), just with a real 404
+  // status instead of 200.
+  const NotFoundPage = notFoundPath ? routes[notFoundPath] : undefined;
+  const NotFoundLayout = notFoundPath ? layouts[notFoundPath] : undefined;
+  if (notFoundPath && NotFoundPage) {
+    app.notFound(async (c) => {
+      const artifact = await buildRouteScript(routes, notFoundPath, layouts);
+      const scriptPath = artifact.path.replace(/^\.\//, "");
+
+      const page = NotFoundLayout ? (
+        <NotFoundLayout>
+          <NotFoundPage />
+        </NotFoundLayout>
+      ) : (
+        <NotFoundPage />
+      );
+
+      const stream = await renderToReadableStream(
+        <HtmlTemplate
+          page={<SearchParamsProvider search={new URL(c.req.url).search}>{page}</SearchParamsProvider>}
+          script={{ src: `/${scriptPath}`, module: true }}
+        />,
+      );
+
+      return c.body(stream, 404, {
+        "Content-Type": "text/html",
+      });
+    });
+  }
 
   return {
     fetch: app.fetch,

@@ -1,5 +1,14 @@
-import { describe, test, expect } from "bun:test";
-import { Router, Route, collectRoutes, matchPath, matchRoute } from "@components/Router";
+import { describe, test, expect, spyOn } from "bun:test";
+import {
+  Router,
+  Route,
+  collectRoutes,
+  matchPath,
+  matchRoute,
+  isDynamicRoute,
+  toHonoPattern,
+  validateRoutePattern,
+} from "@components/Router";
 
 function Home() {
   return null;
@@ -26,12 +35,12 @@ describe("collectRoutes", () => {
         <Route path="/about" component={About} />
       </Router>
     );
-    expect(collectRoutes(router)).toEqual({ "/": Home, "/about": About });
+    expect(collectRoutes(router).routes).toEqual({ "/": Home, "/about": About });
   });
 
   test("collects a single Route child (not wrapped in an array)", () => {
     const router = <Router><Route path="/" component={Home} /></Router>;
-    expect(collectRoutes(router)).toEqual({ "/": Home });
+    expect(collectRoutes(router).routes).toEqual({ "/": Home });
   });
 
   test("ignores non-Route children", () => {
@@ -45,17 +54,17 @@ describe("collectRoutes", () => {
         {false}
       </Router>
     );
-    expect(collectRoutes(router)).toEqual({ "/": Home });
+    expect(collectRoutes(router).routes).toEqual({ "/": Home });
   });
 
   test("empty Router (no children) collects no routes", () => {
     const router = <Router>{null}</Router>;
-    expect(collectRoutes(router)).toEqual({});
+    expect(collectRoutes(router).routes).toEqual({});
   });
 
   test("Router with undefined children collects no routes", () => {
     const router = <Router />;
-    expect(collectRoutes(router)).toEqual({});
+    expect(collectRoutes(router).routes).toEqual({});
   });
 
   test("duplicate paths: the last Route wins", () => {
@@ -68,7 +77,7 @@ describe("collectRoutes", () => {
         <Route path="/" component={Home} />
       </Router>
     );
-    expect(collectRoutes(router)).toEqual({ "/": Home });
+    expect(collectRoutes(router).routes).toEqual({ "/": Home });
   });
 
   test("a component that happens to render null elsewhere is not mistaken for a Route", () => {
@@ -81,7 +90,69 @@ describe("collectRoutes", () => {
         <Route path="/" component={Home} />
       </Router>
     );
-    expect(collectRoutes(router)).toEqual({ "/": Home });
+    expect(collectRoutes(router).routes).toEqual({ "/": Home });
+  });
+
+  test("no notFoundPath when no Route is marked notFound", () => {
+    const router = (
+      <Router>
+        <Route path="/" component={Home} />
+      </Router>
+    );
+    expect(collectRoutes(router).notFoundPath).toBeUndefined();
+  });
+
+  test("notFoundPath is set from the Route marked notFound", () => {
+    function NotFound() {
+      return null;
+    }
+    const router = (
+      <Router>
+        <Route path="/" component={Home} />
+        <Route path="/404" component={NotFound} notFound />
+      </Router>
+    );
+    expect(collectRoutes(router).notFoundPath).toBe("/404");
+  });
+
+  test("a dynamic route marked notFound throws", () => {
+    function NotFound() {
+      return null;
+    }
+    const router = (
+      <Router>
+        <Route path="/errors/:code" component={NotFound} notFound />
+      </Router>
+    );
+    expect(() => collectRoutes(router)).toThrow(/has to be static/);
+  });
+
+  test("two different routes both marked notFound throws", () => {
+    function NotFoundA() {
+      return null;
+    }
+    function NotFoundB() {
+      return null;
+    }
+    const router = (
+      <Router>
+        <Route path="/404" component={NotFoundA} notFound />
+        <Route path="/oops" component={NotFoundB} notFound />
+      </Router>
+    );
+    expect(() => collectRoutes(router)).toThrow(/Multiple routes marked notFound/);
+  });
+
+  test("declaring a route with a required segment after an optional one throws at collection time", () => {
+    function Bad() {
+      return null;
+    }
+    const router = (
+      <Router>
+        <Route path="/a/:b?/c" component={Bad} />
+      </Router>
+    );
+    expect(() => collectRoutes(router)).toThrow(/optional segments must be trailing/);
   });
 });
 
@@ -117,6 +188,114 @@ describe("matchPath", () => {
     expect(matchPath("/", "/")).toEqual({});
     expect(matchPath("/", "/about")).toBeNull();
   });
+
+  test("catch-all segment binds every remaining segment joined with /", () => {
+    expect(matchPath("/docs/*rest", "/docs/a/b/c")).toEqual({ rest: "a/b/c" });
+  });
+
+  test("catch-all binds a single trailing segment too", () => {
+    expect(matchPath("/docs/*rest", "/docs/intro")).toEqual({ rest: "intro" });
+  });
+
+  test("catch-all requires at least one segment of its own", () => {
+    expect(matchPath("/docs/*rest", "/docs")).toBeNull();
+  });
+
+  test("catch-all combines with a fixed dynamic segment ahead of it", () => {
+    expect(matchPath("/:section/*rest", "/docs/a/b")).toEqual({ section: "docs", rest: "a/b" });
+  });
+
+  test("catch-all decodes each segment before joining", () => {
+    expect(matchPath("/docs/*rest", "/docs/hello%20world/b")).toEqual({ rest: "hello world/b" });
+  });
+
+  test("a catch-all not in the last position throws", () => {
+    expect(() => matchPath("/docs/*rest/edit", "/docs/a/edit")).toThrow(/must be the last segment/);
+  });
+
+  test("optional segment binds when present", () => {
+    expect(matchPath("/posts/:year/:month?", "/posts/2024/06")).toEqual({ year: "2024", month: "06" });
+  });
+
+  test("optional segment is entirely absent from params when not in the URL", () => {
+    const params = matchPath("/posts/:year/:month?", "/posts/2024");
+    expect(params).toEqual({ year: "2024" });
+    expect(params).not.toHaveProperty("month");
+  });
+
+  test("multiple trailing optional segments fill left to right", () => {
+    expect(matchPath("/posts/:year/:month?/:day?", "/posts/2024")).toEqual({ year: "2024" });
+    expect(matchPath("/posts/:year/:month?/:day?", "/posts/2024/06")).toEqual({ year: "2024", month: "06" });
+    expect(matchPath("/posts/:year/:month?/:day?", "/posts/2024/06/15")).toEqual({
+      year: "2024",
+      month: "06",
+      day: "15",
+    });
+  });
+
+  test("optional segment does not match one extra unbound segment", () => {
+    expect(matchPath("/posts/:year/:month?", "/posts/2024/06/15")).toBeNull();
+  });
+
+  test("optional segment combined with a trailing catch-all", () => {
+    expect(matchPath("/a/:b?/*rest", "/a/x/y/z")).toEqual({ b: "x", rest: "y/z" });
+    expect(matchPath("/a/:b?/*rest", "/a/y/z")).toEqual({ b: "y", rest: "z" });
+  });
+
+  test("a required segment after an optional one throws", () => {
+    expect(() => matchPath("/a/:b?/c", "/a/x/c")).toThrow(/optional segments must be trailing/);
+  });
+
+  test("a literal segment after an optional one throws", () => {
+    expect(() => matchPath("/a/:b?/edit", "/a/edit")).toThrow(/optional segments must be trailing/);
+  });
+});
+
+describe("validateRoutePattern", () => {
+  test("does not throw for ordinary static/dynamic/optional/catch-all patterns", () => {
+    expect(() => validateRoutePattern("/about")).not.toThrow();
+    expect(() => validateRoutePattern("/product/:id")).not.toThrow();
+    expect(() => validateRoutePattern("/posts/:year/:month?/:day?")).not.toThrow();
+    expect(() => validateRoutePattern("/docs/*rest")).not.toThrow();
+    expect(() => validateRoutePattern("/a/:b?/*rest")).not.toThrow();
+  });
+
+  test("throws for a catch-all not in the last position", () => {
+    expect(() => validateRoutePattern("/docs/*rest/edit")).toThrow(/must be the last segment/);
+  });
+
+  test("throws for a required segment after an optional one", () => {
+    expect(() => validateRoutePattern("/a/:b?/:c")).toThrow(/optional segments must be trailing/);
+  });
+});
+
+describe("isDynamicRoute", () => {
+  test("static routes are not dynamic", () => {
+    expect(isDynamicRoute("/about")).toBe(false);
+    expect(isDynamicRoute("/")).toBe(false);
+  });
+
+  test("routes with a :param segment are dynamic", () => {
+    expect(isDynamicRoute("/product/:id")).toBe(true);
+  });
+
+  test("routes with a *catch-all segment are dynamic", () => {
+    expect(isDynamicRoute("/docs/*rest")).toBe(true);
+  });
+});
+
+describe("toHonoPattern", () => {
+  test("leaves static routes untouched", () => {
+    expect(toHonoPattern("/about")).toBe("/about");
+  });
+
+  test("leaves :param routes untouched (Hono already understands these)", () => {
+    expect(toHonoPattern("/product/:id")).toBe("/product/:id");
+  });
+
+  test("translates *name into Hono's named greedy regex capture", () => {
+    expect(toHonoPattern("/docs/*rest")).toBe("/docs/:rest{.+}");
+  });
 });
 
 describe("matchRoute", () => {
@@ -137,5 +316,58 @@ describe("matchRoute", () => {
   test("static routes still resolve with empty params", () => {
     const routes = { "/": Home, "/about": About };
     expect(matchRoute(routes, "/about")).toEqual({ component: About, params: {} });
+  });
+
+  test("a static route wins over a same-shaped dynamic route regardless of declaration order", () => {
+    function Static() {
+      return null;
+    }
+    const dynamicFirst = { "/product/:id": Product, "/product/new": Static };
+    const staticFirst = { "/product/new": Static, "/product/:id": Product };
+
+    expect(matchRoute(dynamicFirst, "/product/new")).toEqual({ component: Static, params: {} });
+    expect(matchRoute(staticFirst, "/product/new")).toEqual({ component: Static, params: {} });
+  });
+
+  test("warns when a path matches both a static and a dynamic route", () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => undefined);
+    const routes = { "/product/:id": Product, "/product/new": Home };
+
+    matchRoute(routes, "/product/new");
+
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0]![0]).toContain("/product/new");
+    expect(warnSpy.mock.calls[0]![0]).toContain("/product/:id");
+    warnSpy.mockRestore();
+  });
+
+  test("does not warn when only one route matches", () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => undefined);
+    const routes = { "/": Home, "/about": About, "/product/:id": Product };
+
+    matchRoute(routes, "/product/42");
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  test("matches a catch-all route and binds the remaining segments", () => {
+    function Docs() {
+      return null;
+    }
+    const routes = { "/": Home, "/docs/*rest": Docs };
+    expect(matchRoute(routes, "/docs/a/b")).toEqual({ component: Docs, params: { rest: "a/b" } });
+  });
+
+  test("matches a route with a trailing optional segment, present or absent", () => {
+    function Posts() {
+      return null;
+    }
+    const routes = { "/": Home, "/posts/:year/:month?": Posts };
+    expect(matchRoute(routes, "/posts/2024")).toEqual({ component: Posts, params: { year: "2024" } });
+    expect(matchRoute(routes, "/posts/2024/06")).toEqual({
+      component: Posts,
+      params: { year: "2024", month: "06" },
+    });
   });
 });

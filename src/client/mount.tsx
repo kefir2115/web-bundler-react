@@ -1,9 +1,19 @@
-import { useEffect, version, type ComponentType, type ReactElement } from "react";
-import { hydrateRoot } from "react-dom/client";
-import { collectRoutes, matchPath, matchRoute } from "@components/Router";
+import { useEffect, version, type ComponentType } from "react";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { matchPath } from "@components/Router";
 import { RouteParamsProvider } from "@components/providers/RouteParamsProvider";
+import { SearchParamsProvider } from "@components/providers/SearchParamsProvider";
+
+// Tracks the currently-mounted page so client-side navigation (@client/navigation)
+// can unmount it — cleaning up its effects and any portaled <head> content
+// (see ElementProvider.tsx's Portal) — before swapping in and hydrating the
+// next page. Unset on first load; every hydratePage call after that is a
+// navigation, and must dispose of whatever was here first.
+let currentRoot: Root | undefined;
 
 function mountPage(rootEl: HTMLElement, Page: ComponentType, params: Record<string, string>) {
+  currentRoot?.unmount();
+
   function Root() {
     useEffect(() => {
       // dev-script.js's HMR state-restore walks React's internal fiber
@@ -17,22 +27,14 @@ function mountPage(rootEl: HTMLElement, Page: ComponentType, params: Record<stri
 
     return (
       <RouteParamsProvider params={params}>
-        <Page />
+        <SearchParamsProvider search={window.location.search}>
+          <Page />
+        </SearchParamsProvider>
       </RouteParamsProvider>
     );
   }
 
-  hydrateRoot(rootEl, <Root />);
-}
-
-export function mountRouter(router: ReactElement) {
-  if (typeof document === "undefined") return;
-
-  const routes = collectRoutes(router);
-  const matched = matchRoute(routes, window.location.pathname);
-  if (!matched) return;
-
-  mountPage(document.getElementById("root")!, matched.component, matched.params);
+  currentRoot = hydrateRoot(rootEl, <Root />);
 }
 
 // Used by generated per-route entry files, which already know their own
@@ -44,4 +46,13 @@ export function hydratePage(Page: ComponentType, routePattern?: string) {
 
   const params = routePattern ? (matchPath(routePattern, window.location.pathname) ?? {}) : {};
   mountPage(document.getElementById("root")!, Page, params);
+}
+
+// Called by @client/navigation right before it swaps #root's content for a
+// client-navigated page, so the outgoing page's React tree (and anything it
+// portaled into document.head) is torn down before the DOM it thinks it
+// owns is replaced out from under it.
+export function unmountCurrentPage(): void {
+  currentRoot?.unmount();
+  currentRoot = undefined;
 }

@@ -121,7 +121,9 @@ which breaks hydration. `bun run lint` enforces this via
 
 `bun run lint` runs ESLint (`eslint.config.js`). It intentionally leaves
 `@typescript-eslint/no-unused-vars` and `@typescript-eslint/no-explicit-any`
-off, mirroring `tsconfig.json`'s own disabled strict flags.
+off, mirroring `tsconfig.json`'s own disabled strict flags. `bun run
+typecheck` runs `tsc --noEmit` on its own; `bun run check` runs both lint and
+typecheck together, one command for the full style + type sweep.
 
 ## Running tests
 

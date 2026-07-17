@@ -1,20 +1,63 @@
 import { describe, test, expect } from "bun:test";
 import { createServer } from "@server";
 import { useParams } from "@components/providers/RouteParamsProvider";
+import { useSearchParams } from "@components/providers/SearchParamsProvider";
+import type { ReactNode } from "react";
 
 function Home() {
-  return <span>home content</span>;
+  const searchParams = useSearchParams();
+  return <span>{`home content ref=${searchParams.get("ref") ?? "none"}`}</span>;
 }
 function About() {
   return <span>about content</span>;
+}
+function SiteLayout({ children }: { children?: ReactNode }) {
+  return (
+    <div>
+      <span>layout chrome</span>
+      {children}
+    </div>
+  );
 }
 function Product() {
   const { id } = useParams<{ id: string }>();
   return <span>{`product ${id}`}</span>;
 }
+function Docs() {
+  const { rest } = useParams<{ rest: string }>();
+  return <span>{`docs ${rest}`}</span>;
+}
+function Posts() {
+  const { year, month } = useParams<{ year: string; month?: string }>();
+  return <span>{`posts ${year}${month ? `/${month}` : ""}`}</span>;
+}
+function NotFound() {
+  return <span>page not found</span>;
+}
 
 function testServer() {
-  return createServer({ "/": Home, "/about": About, "/product/:id": Product });
+  return createServer({
+    "/": Home,
+    "/about": About,
+    "/product/:id": Product,
+    "/docs/*rest": Docs,
+    "/posts/:year/:month?": Posts,
+  });
+}
+
+function testServerWithNotFound() {
+  return createServer(
+    { "/": Home, "/about": About, "/404": NotFound },
+    "/404",
+  );
+}
+
+function testServerWithLayout() {
+  return createServer(
+    { "/": Home, "/about": About },
+    undefined,
+    { "/about": SiteLayout },
+  );
 }
 
 describe("createServer routing", () => {
@@ -97,6 +140,40 @@ describe("createServer routing", () => {
     expect(fortyTwo).toContain("product 42");
   });
 
+  test("GET /docs/a/b/c renders Docs with the catch-all *rest joined via useParams", async () => {
+    const server = testServer();
+    const res = await server.fetch(new Request("http://localhost/docs/a/b/c"));
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(body).toContain("docs a/b/c");
+  });
+
+  test("GET /docs (no trailing segment) 404s — the catch-all needs at least one segment", async () => {
+    const server = testServer();
+    const res = await server.fetch(new Request("http://localhost/docs"));
+
+    expect(res.status).toBe(404);
+  });
+
+  test("GET /posts/2024 renders Posts with only :year (the optional :month is absent)", async () => {
+    const server = testServer();
+    const res = await server.fetch(new Request("http://localhost/posts/2024"));
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(body).toContain("posts 2024");
+  });
+
+  test("GET /posts/2024/06 renders Posts with both :year and the optional :month", async () => {
+    const server = testServer();
+    const res = await server.fetch(new Request("http://localhost/posts/2024/06"));
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(body).toContain("posts 2024/06");
+  });
+
   test("GET /static/no-such-route.js 404s", async () => {
     const server = testServer();
     const res = await server.fetch(new Request("http://localhost/static/no-such-route.js"));
@@ -106,6 +183,15 @@ describe("createServer routing", () => {
 
   test("routes that would collide on the same script slug fail loudly at server creation", () => {
     expect(() => createServer({ "/": Home, "/index": About })).toThrow(/same script slug/);
+  });
+
+  test("two dynamic routes that collide on the same script slug fail loudly too, not just static-vs-static", () => {
+    // slugFromRoute strips ":"/"*" before joining, so a required dynamic
+    // segment and a catch-all with the same name produce the identical
+    // "$docs-rest" slug — this is the dynamic-vs-dynamic case the $-prefix
+    // fix (FIXES.md) didn't itself protect against, since both sides are
+    // already dynamic.
+    expect(() => createServer({ "/docs/:rest": Docs, "/docs/*rest": Docs })).toThrow(/same script slug/);
   });
 
   test("GET /static/styles.css returns the compiled CSS", async () => {
@@ -121,6 +207,60 @@ describe("createServer routing", () => {
     const res = await server.fetch(new Request("http://localhost/this-route-does-not-exist"));
 
     expect(res.status).toBe(404);
+  });
+
+  test("with a notFoundPath, an unmatched path renders that route's page with a 404 status", async () => {
+    const server = testServerWithNotFound();
+    const res = await server.fetch(new Request("http://localhost/this-route-does-not-exist"));
+    const body = await res.text();
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Content-Type")).toBe("text/html");
+    expect(body).toContain("page not found");
+  });
+
+  test("the notFoundPath route still renders normally (200) when visited directly", async () => {
+    const server = testServerWithNotFound();
+    const res = await server.fetch(new Request("http://localhost/404"));
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(body).toContain("page not found");
+  });
+
+  test("GET /?ref=newsletter exposes the query string via useSearchParams", async () => {
+    const server = testServer();
+    const res = await server.fetch(new Request("http://localhost/?ref=newsletter"));
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(body).toContain("ref=newsletter");
+  });
+
+  test("GET / with no query string: useSearchParams sees no ref", async () => {
+    const server = testServer();
+    const res = await server.fetch(new Request("http://localhost/"));
+    const body = await res.text();
+
+    expect(body).toContain("ref=none");
+  });
+
+  test("a route with a layout renders wrapped in it", async () => {
+    const server = testServerWithLayout();
+    const res = await server.fetch(new Request("http://localhost/about"));
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(body).toContain("layout chrome");
+    expect(body).toContain("about content");
+  });
+
+  test("a route without a layout does not get wrapped, even when other routes have one", async () => {
+    const server = testServerWithLayout();
+    const res = await server.fetch(new Request("http://localhost/"));
+    const body = await res.text();
+
+    expect(body).not.toContain("layout chrome");
   });
 
   test("a real static asset (image.png) is served through the catch-all route", async () => {

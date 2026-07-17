@@ -6,6 +6,9 @@ import { buildPath } from "@constants/values";
 import { Home } from "../../app-src/pages/Home";
 import { About } from "../../app-src/pages/About";
 import { Product } from "../../app-src/pages/Product";
+import { Docs } from "../../app-src/pages/Docs";
+import { NotFound } from "../../app-src/pages/NotFound";
+import { SiteLayout } from "../../app-src/layouts/SiteLayout";
 
 describe("routeToFile", () => {
   test("root path maps to index.html", () => {
@@ -130,5 +133,74 @@ describe("build (integration)", () => {
 
     exitSpy.mockRestore();
     logSpy.mockRestore();
+  }, 15000);
+
+  test("skips catch-all routes (no fixed segment set to prerender), still builds static ones", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
+    const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+
+    await build({ "/": Home, "/docs/*rest": Docs });
+
+    expect(fs.existsSync(path.join(buildPath, "index.html"))).toBe(true);
+    expect(fs.existsSync(path.join(buildPath, "docs"))).toBe(false);
+    expect(logSpy.mock.calls.flat().join(" ")).toContain("/docs/*rest");
+
+    exitSpy.mockRestore();
+    logSpy.mockRestore();
+  }, 15000);
+
+  test("also writes the notFoundPath route's page to 404.html, for static hosts", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
+
+    await build({ "/": Home, "/404": NotFound }, "/404");
+
+    expect(fs.existsSync(path.join(buildPath, "404.html"))).toBe(true);
+    const notFoundHtml = fs.readFileSync(path.join(buildPath, "404.html"), "utf-8");
+    expect(notFoundHtml).toContain("Page not found.");
+
+    exitSpy.mockRestore();
+  }, 15000);
+
+  test("does not duplicate the 404 item when notFoundPath's own route already is /404", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
+    const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+
+    await build({ "/": Home, "/404": NotFound }, "/404");
+
+    // The extra "HTML 404 (not found)" item only gets added when
+    // routeToFile(notFoundPath) isn't already "404.html" — here it already
+    // is, so it must not appear a second time.
+    const logs = logSpy.mock.calls.flat().join(" ");
+    expect(logs).not.toContain("(not found)");
+
+    exitSpy.mockRestore();
+    logSpy.mockRestore();
+  }, 15000);
+
+  test("writes the extra 404.html even when the notFoundPath route has a different name", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
+
+    await build({ "/": Home, "/about": About, "/oops": NotFound }, "/oops");
+
+    expect(fs.existsSync(path.join(buildPath, "oops.html"))).toBe(true);
+    expect(fs.existsSync(path.join(buildPath, "404.html"))).toBe(true);
+    expect(fs.readFileSync(path.join(buildPath, "404.html"), "utf-8")).toContain("Page not found.");
+
+    exitSpy.mockRestore();
+  }, 15000);
+
+  test("renders a route's declared layout around its page in the static build too", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((() => undefined) as unknown) as typeof process.exit);
+
+    await build({ "/": Home, "/about": About }, undefined, { "/about": SiteLayout });
+
+    const aboutHtml = fs.readFileSync(path.join(buildPath, "about.html"), "utf-8");
+    const indexHtml = fs.readFileSync(path.join(buildPath, "index.html"), "utf-8");
+    expect(aboutHtml).toContain("This is the about page.");
+    expect(aboutHtml).toContain("SiteLayout footer");
+    // Home wasn't given a layout, even though /about's is passed in the same call.
+    expect(indexHtml).not.toContain("SiteLayout footer");
+
+    exitSpy.mockRestore();
   }, 15000);
 });

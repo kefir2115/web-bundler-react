@@ -3,21 +3,35 @@ import { collectRoutes } from "@components/Router";
 import { Home } from "../../app-src/pages/Home";
 import { About } from "../../app-src/pages/About";
 import { Product } from "../../app-src/pages/Product";
+import { Docs } from "../../app-src/pages/Docs";
+import { Posts } from "../../app-src/pages/Posts";
+import { NotFound } from "../../app-src/pages/NotFound";
+import { SiteLayout } from "../../app-src/layouts/SiteLayout";
 import router from "../../app-src/app";
 
-// No DOM registered — importing app.tsx triggers its top-level
-// mountRouter(router) call as a real side effect (matching index.tsx's
-// `await import(appEntry)` on the server); mountRouter's own
-// `typeof document === "undefined"` guard makes this a safe no-op here.
 describe("app-src/app.tsx router tree", () => {
-  test("declares exactly / -> Home, /about -> About, /product/:id -> Product", () => {
-    const routes = collectRoutes(router);
-    expect(routes).toEqual({ "/": Home, "/about": About, "/product/:id": Product });
+  test("declares the full expected route table", () => {
+    const { routes, notFoundPath } = collectRoutes(router);
+    expect(routes).toEqual({
+      "/": Home,
+      "/about": About,
+      "/product/:id": Product,
+      "/docs/*rest": Docs,
+      "/posts/:year/:month?/:day?": Posts,
+      "/404": NotFound,
+    });
+    expect(notFoundPath).toBe("/404");
   });
 
-  test("importing the entry module (with its mountRouter side effect) does not throw without a DOM", () => {
-    // Already exercised by the top-level import above; this just asserts
-    // we got this far without an uncaught exception derailing the file.
+  test("/about and /docs/*rest use SiteLayout; other routes don't", () => {
+    const { layouts } = collectRoutes(router);
+    expect(layouts).toEqual({
+      "/about": SiteLayout,
+      "/docs/*rest": SiteLayout,
+    });
+  });
+
+  test("importing the entry module does not throw", () => {
     expect(router).toBeDefined();
   });
 });

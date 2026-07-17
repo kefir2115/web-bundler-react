@@ -3,12 +3,18 @@
   "module": "src/index.tsx",
   "type": "module",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "hot": "DEV=true bun --hot run src/index.tsx",
     "dev": "bun run src/index.tsx",
     "build": "BUILD=true bun run src/index.tsx",
     "lint": "eslint .",
-    "test": "bun test --coverage --path-ignore-patterns '**/*.client.test.tsx' && bun test --coverage --preload ./tests/dom-preload.ts client.test"
+    "typecheck": "tsc --noEmit",
+    "check": "bun run lint && bun run typecheck",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "bun test --coverage --path-ignore-patterns '**/*.client.test.tsx' && bun test --coverage --preload ./tests/dom-preload.ts client.test",
+    "prepare": "husky"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^20.10.6",
@@ -20,6 +26,8 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.7.0",
     "happy-dom": "^20.10.6",
+    "husky": "^9.1.7",
+    "prettier": "^3.9.5",
     "typescript-eslint": "^8.64.0"
   },
   "peerDependencies": {

@@ -4,10 +4,11 @@ import { renderHeadForSSR } from "@components/providers/ElementProvider";
 import { About } from "../../../app-src/pages/About";
 
 describe("About", () => {
-  test("renders its content and the link back to /", () => {
+  // No "Home" link of its own — <Route layout={SiteLayout}> (see app.tsx)
+  // supplies shared nav around it; SiteLayout.test.tsx covers that link.
+  test("renders its content", () => {
     const html = renderToStaticMarkup(<About />);
     expect(html).toContain("This is the about page.");
-    expect(html).toContain('href="/"');
   });
 
   test("its Head content is collectible via renderHeadForSSR", () => {

@@ -4,8 +4,8 @@ import { collectRoutes } from "@components/Router";
 import { appEntry, isBuild } from "@constants/values";
 
 const { default: router } = await import(appEntry);
-const routes = collectRoutes(router);
+const { routes, notFoundPath, layouts } = collectRoutes(router);
 
-if (isBuild) await build(routes);
+if (isBuild) await build(routes, notFoundPath, layouts);
 
-export default createServer(routes);
+export default createServer(routes, notFoundPath, layouts);

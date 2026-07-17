@@ -28,17 +28,22 @@ app.config.ts          # your app's config (see "Configuration" below)
 app-src/                # your application code — lives outside src/
   app.tsx               # entry point: default-exports the <Router> tree
   pages/                # page components
+  layouts/                # layout components (optional, see "Layouts" below)
   assets/                # static assets (copied into the build)
 src/                    # the framework itself
   index.tsx             # boots the server, or runs the static build
   server.tsx             # Hono server: SSR routes, HMR websocket, static assets
   build.tsx               # static-site build (writes dist/*.html)
   components/
-    Router.tsx            # <Router>/<Route>, collectRoutes()
+    Router.tsx            # <Router>/<Route>, collectRoutes(), route matching
     Head.tsx              # <Head> — per-page <title>/<meta>/<link>
+    Link.tsx               # <Link> — client-side-navigation-enabled <a>
     providers/ElementProvider.tsx  # Head/Portal machinery
+    providers/RouteParamsProvider.tsx  # useParams()
+    providers/SearchParamsProvider.tsx  # useSearchParams()
   client/
     mount.tsx              # client-side hydration entry
+    navigation.ts            # click interception, fetch + swap, popstate
     clientUtils.ts          # bundles app-src/app.tsx via Bun.build()
     scss.ts                 # SCSS bundling (server + client)
   constants/
@@ -58,7 +63,6 @@ server (SSR) and client (hydration + route matching):
 
 ```tsx
 import { Router, Route } from "@components/Router";
-import { mountRouter } from "@client/mount";
 import { Home } from "./pages/Home";
 import { About } from "./pages/About";
 
@@ -69,14 +73,13 @@ const router = (
   </Router>
 );
 
-mountRouter(router);
 export default router;
 ```
 
 `<Router>`/`<Route>` never actually render — they're a declarative tree the
 framework walks (`collectRoutes()`) to build a `path -> component` table.
-This is phase-1 routing: full-page-reload navigation (plain `<a href>`, no
-client-side transitions), no nested routes yet.
+Plain `<a href>` still works everywhere (full page reload); use `<Link>`
+(below) for a client-side transition instead.
 
 ### Dynamic segments
 
@@ -106,6 +109,143 @@ or a deployed server) — `bun run build`'s static export renders one HTML
 file per route, and a dynamic route has no single param value to prerender.
 `bun run build` skips them with a console warning; only static routes make
 it into `dist/`.
+
+### Optional segments
+
+A `:name` segment suffixed with `?` matches zero or one path segments —
+absent from `useParams()` entirely (not an empty string) when not present
+in the URL:
+
+```tsx
+<Route path="/posts/:year/:month?/:day?" component={Posts} />;
+
+function Posts() {
+  const { year, month, day } = useParams<{ year: string; month?: string; day?: string }>();
+  // /posts/2024        -> year: "2024", month: undefined, day: undefined
+  // /posts/2024/06     -> year: "2024", month: "06",       day: undefined
+  // /posts/2024/06/15  -> year: "2024", month: "06",       day: "15"
+}
+```
+
+Optional segments fill left to right and **must be trailing** — every
+segment after the first optional one (required `:name`, a literal segment,
+or a catch-all is fine) has to also be optional, or `collectRoutes` throws
+at startup: `/a/:b?/c` is ambiguous (matching `/a/x`, is `x` bound to `b`,
+with `c` implied, or literally `c`?), so it's rejected before the app ever
+serves a request rather than matched inconsistently. See
+`app-src/pages/Posts.tsx`, routed at `/posts/:year/:month?/:day?`.
+
+### Catch-all segments
+
+A trailing path segment prefixed with `*` matches one or more remaining
+segments and binds them, joined back with `/`, under that name:
+
+```tsx
+<Route path="/docs/*rest" component={Docs} />;
+
+function Docs() {
+  const { rest } = useParams<{ rest: string }>();
+  return <span>Docs page for "{rest}"</span>; // /docs/a/b/c -> rest === "a/b/c"
+}
+```
+
+The catch-all segment must be last in the pattern and needs at least one
+path segment of its own — `/docs` alone won't match `/docs/*rest` (declare
+`/docs` as its own route if you want a landing page there too). Same rules
+as dynamic segments apply: same value pre- and post-hydration, dev/deployed
+server only, skipped (with a warning) by `bun run build`'s static export.
+See `app-src/pages/Docs.tsx`, routed at `/docs/*rest`.
+
+### 404 page
+
+Mark one `<Route>` as the 404 page with the `notFound` prop:
+
+```tsx
+<Route path="/404" component={NotFound} notFound />
+```
+
+Its component renders with a real 404 status for any request that matches
+no other route and no static asset. The route still works like any other
+page too — visiting `/404` directly renders the same component with a
+normal 200. It has to be a static route (no `:param`/`*catch-all`
+segments), since it renders for arbitrary unmatched paths that were never
+declared. Only one `Route` can be marked `notFound` — declaring a second one
+throws at startup. `bun run build`'s static export also writes the page to
+`404.html` (the filename most static hosts — GitHub Pages, Netlify, S3 —
+look for automatically), in addition to its own named file if different.
+See `app-src/pages/NotFound.tsx`, routed at `/404`.
+
+### Query strings
+
+`useSearchParams()` returns a real `URLSearchParams` for the current
+request's query string — read-only, since this framework has no client-side
+state to push a new one back into:
+
+```tsx
+import { useSearchParams } from "@components/providers/SearchParamsProvider";
+
+function Home() {
+  const searchParams = useSearchParams();
+  const ref = searchParams.get("ref"); // /?ref=newsletter -> "newsletter"
+}
+```
+
+Same value on the server (read off the request URL) and after hydration
+(read from `window.location.search`) — no hydration mismatch. Repeated keys
+work the same way the stdlib already handles them (`searchParams.getAll(...)`),
+no reason to reinvent that as a custom type. See `app-src/pages/Home.tsx`'s
+`?ref=` handling.
+
+### Layouts
+
+`<Route layout={...}>` wraps a page in shared chrome (nav, footer, ...)
+without that page needing to import it itself:
+
+```tsx
+<Route path="/about" component={About} layout={SiteLayout} />
+```
+
+```tsx
+// app-src/layouts/SiteLayout.tsx
+export function SiteLayout({ children }: { children?: ReactNode }) {
+  return (
+    <div>
+      <nav>...</nav>
+      {children}
+      <footer>...</footer>
+    </div>
+  );
+}
+```
+
+Opt-in per route — `Home` in the example app has no layout, `About` and
+`Docs` share `SiteLayout`. Under the hood, the layout is resolved and
+composed the same way on both the server (SSR) and the client (the
+generated per-route hydration entry imports and wraps it too) — a layout
+lives in a real file just like a page does, found the same way (by export
+name), so SSR and hydration output always match. See
+`app-src/layouts/SiteLayout.tsx`.
+
+### Client-side navigation
+
+`<Link to="/about">` renders a plain, fully-working `<a href="/about">` —
+zero-JS clients, right-click, open-in-new-tab all behave normally — and
+additionally opts that link into a client-side transition once JS has
+loaded: clicking it fetches the target route's real SSR HTML, swaps
+`#root`'s content for it, and dynamically imports that route's own
+hydration script, which re-runs `hydratePage` against the markup that was
+just swapped in. Since that markup is genuine SSR output for the target
+route, this is a real `hydrateRoot` (not a fresh client render), so there's
+no separate client-routing code path to keep in sync with the server-rendered
+one, and every per-route mechanism (params, search params, layouts,
+content-hashed scripts) keeps working as-is. Browser back/forward
+(`popstate`) is handled the same way. A plain `<a href>` elsewhere on the
+page is untouched — client-side navigation is opt-in per link, not a global
+behavior change.
+
+If a target page fails to load (network error, unexpected response shape),
+it falls back to a real `window.location` navigation rather than leaving the
+page in a broken state.
 
 ## Per-page `<head>` content
 
@@ -162,6 +302,30 @@ invalid one throws a clear per-field error at boot.
 package's own location — this framework is meant to be usable as a
 dependency, so config resolution has to work correctly however deep it
 ends up inside a consumer's `node_modules`.
+
+### `DEV` / `BUILD` env vars
+
+Two env vars pick which of the three modes `src/index.tsx` boots into
+(`src/constants/values.ts`'s `isDev`/`isBuild`, read once at startup):
+
+- `DEV=true` — dev mode: disables JS minification (`clientUtils.ts`) and
+  flips on the dev-only HMR client script (`HtmlTemplate.tsx`). Set by the
+  `hot` script.
+- `BUILD=true` — build mode: runs the static-site build (`build()`) instead
+  of starting a server. Set by the `build` script.
+- Neither set — plain dev server, no HMR client, minification per
+  `build.minify` in `app.config.ts`. This is the `dev` script.
+
+**Don't put these in `.env`.** Bun loads `.env` automatically (see
+`CLAUDE.md`), but these two flags are meant to describe a single
+invocation, not a persistent setting for the whole project — they're
+already set inline by the `hot`/`build` scripts in `package.json`
+(`DEV=true bun --hot run src/index.tsx`, `BUILD=true bun run src/index.tsx`).
+A leftover `BUILD=true` in `.env` would silently make `bun run dev` run the
+static build instead of starting a server; a leftover `DEV=true` would leave
+production builds unminified. Since `.env` applies to every invocation in
+the project regardless of which script you ran, these two need to stay
+script-scoped instead.
 
 ## SCSS
 
